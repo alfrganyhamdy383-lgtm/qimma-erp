@@ -498,7 +498,8 @@ const App = () => {
 
   useEffect(() => {
     if (!db || !cloudUser) return;
-    const stateDocRef = doc(db, "artifacts", appId, "public", "data", "qimma_erp_state");
+    // مسار زوجي من 6 أجزاء لتفادي خطأ Invalid document reference
+    const stateDocRef = doc(db, "artifacts", appId, "public", "data", "qimma_erp_store", "state");
 
     const unsubscribeSnapshot = onSnapshot(
       stateDocRef,
@@ -531,7 +532,8 @@ const App = () => {
       return;
     }
     try {
-      const stateDocRef = doc(db, "artifacts", appId, "public", "data", "qimma_erp_state");
+      // مسار زوجي من 6 أجزاء مطابق لمسار الاستماع
+      const stateDocRef = doc(db, "artifacts", appId, "public", "data", "qimma_erp_store", "state");
       await setDoc(
         stateDocRef,
         {
