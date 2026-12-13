@@ -15,30 +15,6 @@ const FACTORY_INFO = {
   copyright: "جميع الحقوق محفوظة للمهندس محمود فوزي سالم 01007895652",
 };
 
-const DEFAULT_FIREBASE_CONFIG = {
-  apiKey:
-    (typeof import.meta !== "undefined" && import.meta.env?.VITE_FIREBASE_API_KEY) ||
-    "AIzaSyC46Gv7KkewJVEXUtL5M5dS4mSnuynUkrc",
-  authDomain:
-    (typeof import.meta !== "undefined" && import.meta.env?.VITE_FIREBASE_AUTH_DOMAIN) ||
-    "qema-1.firebaseapp.com",
-  projectId:
-    (typeof import.meta !== "undefined" && import.meta.env?.VITE_FIREBASE_PROJECT_ID) ||
-    "qema-1",
-  storageBucket:
-    (typeof import.meta !== "undefined" && import.meta.env?.VITE_FIREBASE_STORAGE_BUCKET) ||
-    "qema-1.firebasestorage.app",
-  messagingSenderId:
-    (typeof import.meta !== "undefined" && import.meta.env?.VITE_FIREBASE_MESSAGING_SENDER_ID) ||
-    "480719194893",
-  appId:
-    (typeof import.meta !== "undefined" && import.meta.env?.VITE_FIREBASE_APP_ID) ||
-    "1:480719194893:web:2b8a2ad47abb1cfc623e44",
-  measurementId:
-    (typeof import.meta !== "undefined" && import.meta.env?.VITE_FIREBASE_MEASUREMENT_ID) ||
-    "G-J32B0JCXNJ",
-};
-
 // إعداد Firebase السحابي مع معالجة آمنة للمتغيرات البيئية
 let db = null;
 let auth = null;
@@ -46,16 +22,12 @@ let appId = "qimma-dairy-erp";
 
 try {
   const rawConfig = typeof __firebase_config !== "undefined" ? __firebase_config : null;
-  const firebaseConfig = rawConfig
-    ? typeof rawConfig === "string"
-      ? JSON.parse(rawConfig)
-      : rawConfig
-    : DEFAULT_FIREBASE_CONFIG;
-
-  const app = initializeApp(firebaseConfig);
-  auth = getAuth(app);
-  db = getFirestore(app);
-
+  if (rawConfig) {
+    const firebaseConfig = typeof rawConfig === "string" ? JSON.parse(rawConfig) : rawConfig;
+    const app = initializeApp(firebaseConfig);
+    auth = getAuth(app);
+    db = getFirestore(app);
+  }
   if (typeof __app_id !== "undefined" && __app_id) {
     appId = __app_id;
   }
@@ -231,37 +203,37 @@ const INITIAL_TREASURIES = {
 const INITIAL_INVOICES = [
   {
     id: "INV-1001",
-    kind: "sale",
-    partyType: "customer",
+    kind: "sale", // sale | sale_return | purchase | purchase_return
+    partyType: "customer", // customer | supplier
     partyId: "c-1",
     partyName: "سوبر ماركت البركة - سيدي سالم",
     date: todayStr(),
     time: "09:30:00",
     driverName: "أحمد حسن",
-    paymentMethod: "cash",
+    paymentMethod: "cash", // cash | bank | vodafone | credit
     previousBalance: 2500,
     items: [
       { productId: "fg-1", name: "جبن أبيض دوبل كريم 1 كجم", qty: 40, price: 85, total: 3400 },
-      { productId: "fg-2", name: "لبن طازج مبستر كامل الدسم 1 لتر", qty: 50, price: 38, total: 1900 },
+      { id: "fg-2", name: "لبن طازج مبستر كامل الدسم 1 لتر", qty: 50, price: 38, total: 1900 },
     ],
     total: 5300,
     paidAmount: 3300,
     newBalance: 4500,
     createdBy: "مندوب مبيعات - كفر الشيخ",
-    status: "active",
+    status: "active", // active | edited | deleted
   },
 ];
 
 const INITIAL_VOUCHERS = [
   {
     id: "VCH-2001",
-    type: "receipt",
-    partyType: "customer",
+    type: "receipt", // receipt | payment | expense
+    partyType: "customer", // customer | supplier | expense
     partyId: "c-1",
     partyName: "سوبر ماركت البركة - سيدي سالم",
     expenseCategory: "",
     expenseType: "",
-    treasury: "cash",
+    treasury: "cash", // cash | bank | vodafone
     amount: 2000,
     date: todayStr(),
     time: "10:15:00",
@@ -345,6 +317,7 @@ const TREASURY_LABELS = {
 };
 
 const App = () => {
+  // حالة الجلسة والمستخدم الحالي
   const [cloudUser, setCloudUser] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
@@ -352,6 +325,7 @@ const App = () => {
   const [activeTab, setActiveTab] = useState("dashboard");
   const [toast, setToast] = useState(null);
 
+  // بيانات النظام الأساسية
   const [users, setUsers] = useState(INITIAL_USERS);
   const [finishedGoods, setFinishedGoods] = useState(INITIAL_FINISHED_GOODS);
   const [rawMaterials, setRawMaterials] = useState(INITIAL_RAW_MATERIALS);
@@ -364,20 +338,22 @@ const App = () => {
   const [productionLogs, setProductionLogs] = useState(INITIAL_PRODUCTION_LOGS);
   const [auditLogs, setAuditLogs] = useState(INITIAL_AUDIT_LOGS);
 
+  // نافذة الطباعة (A4 أو ريسيت حراري 80mm)
   const [printModal, setPrintModal] = useState({
     open: false,
-    type: "invoice",
-    paperSize: "a4",
+    type: "invoice", // invoice | customer_statement | supplier_statement
+    paperSize: "a4", // a4 | thermal80
     data: null,
   });
 
+  // نماذج الفواتير (إنشاء وتعديل وحذف)
   const [invoiceForm, setInvoiceForm] = useState({
     editingId: null,
-    kind: "sale",
+    kind: "sale", // sale | sale_return | purchase | purchase_return
     partyId: "c-1",
     date: todayStr(),
     driverName: "",
-    paymentMethod: "cash",
+    paymentMethod: "cash", // cash | bank | vodafone | credit
     selectedProductId: "fg-1",
     qty: 1,
     customPrice: "",
@@ -385,10 +361,12 @@ const App = () => {
     paidAmount: 0,
   });
 
+  // نافذة تأكيد حذف الفاتورة
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
 
+  // نماذج الخزينة والمصاريف
   const [voucherForm, setVoucherForm] = useState({
-    type: "receipt",
+    type: "receipt", // receipt | payment | expense
     partyId: "c-1",
     treasury: "cash",
     amount: "",
@@ -397,8 +375,9 @@ const App = () => {
   });
   const [newAccountForm, setNewAccountForm] = useState({ name: "", type: "صناعية" });
 
+  // نماذج المخازن والإنتاج
   const [newProductForm, setNewProductForm] = useState({
-    store: "finished",
+    store: "finished", // finished | raw
     name: "",
     unit: "عبوة",
     stock: 0,
@@ -412,8 +391,9 @@ const App = () => {
     consumptions: [{ materialId: "rm-1", qty: 200 }],
   });
 
+  // نماذج العملاء والموردين والموظفين
   const [newPartyForm, setNewPartyForm] = useState({
-    kind: "customer",
+    kind: "customer", // customer | supplier
     name: "",
     phone: "",
     openingBalance: 0,
@@ -427,6 +407,7 @@ const App = () => {
     permissions: ["dashboard", "sales", "accounts"],
   });
 
+  // فلاتر الرقابة اليومية للمدير المالي
   const [auditFilterDate, setAuditFilterDate] = useState(todayStr());
   const [auditFilterUser, setAuditFilterUser] = useState("ALL");
 
@@ -437,6 +418,7 @@ const App = () => {
     }, 3500);
   };
 
+  // تهيئة المصادقة والمزامنة الفورية مع Firestore
   useEffect(() => {
     if (!db || !auth) return;
     let isMounted = true;
@@ -535,6 +517,7 @@ const App = () => {
     return [entry, ...baseLogs];
   };
 
+  // تسجيل الدخول والخروج
   const handleLogin = (e) => {
     e.preventDefault();
     const matched = users.find(
@@ -567,6 +550,7 @@ const App = () => {
     return NAV_ITEMS.filter((item) => currentUser.permissions?.includes(item.id));
   }, [currentUser]);
 
+  // حساب إجماليات لوحة القيادة
   const totalSales = useMemo(
     () =>
       invoices
@@ -595,6 +579,7 @@ const App = () => {
     [rawMaterials]
   );
 
+  // دوال مساعدة لإدارة الفواتير (إضافة / تعديل / حذف) وعكس الأثر المخزني والمالي
   const getCatalogForKind = (kind) => {
     return kind === "sale" || kind === "sale_return" ? finishedGoods : rawMaterials;
   };
@@ -663,6 +648,7 @@ const App = () => {
     });
   };
 
+  // عكس أثر فاتورة قائمة عند التعديل أو الحذف
   const revertInvoiceImpact = (
     inv,
     { nextFinished, nextRaw, nextCustomers, nextSuppliers, nextTreasuries }
@@ -677,22 +663,28 @@ const App = () => {
     const updatedSuppliers = nextSuppliers.map((s) => ({ ...s }));
     const updatedTreasuries = { ...nextTreasuries };
 
+    // 1. عكس المخزون
     (inv.items || []).forEach((item) => {
       if (inv.kind === "sale") {
+        // البيع كان يخصم من المنتج التام -> نعيده
         const target = updatedFinished.find((p) => p.id === item.productId);
         if (target) target.stock = Number((Number(target.stock) + Number(item.qty)).toFixed(2));
       } else if (inv.kind === "sale_return") {
+        // مرتجع البيع كان يضيف للمنتج التام -> نخصمه
         const target = updatedFinished.find((p) => p.id === item.productId);
         if (target) target.stock = Number((Number(target.stock) - Number(item.qty)).toFixed(2));
       } else if (inv.kind === "purchase") {
+        // الشراء كان يضيف للخامات -> نخصمه
         const target = updatedRaw.find((p) => p.id === item.productId);
         if (target) target.stock = Number((Number(target.stock) - Number(item.qty)).toFixed(2));
       } else if (inv.kind === "purchase_return") {
+        // مرتجع الشراء كان يخصم من الخامات -> نعيده
         const target = updatedRaw.find((p) => p.id === item.productId);
         if (target) target.stock = Number((Number(target.stock) + Number(item.qty)).toFixed(2));
       }
     });
 
+    // 2. عكس الخزينة
     const paid = Number(inv.paidAmount || 0);
     if (paid > 0 && updatedTreasuries[inv.paymentMethod] !== undefined) {
       if (inv.kind === "sale" || inv.kind === "purchase_return") {
@@ -706,6 +698,7 @@ const App = () => {
       }
     }
 
+    // 3. عكس رصيد العميل أو المورد إلى الرصيد السابق قبل هذه الفاتورة
     if (inv.partyType === "customer") {
       const cust = updatedCustomers.find((c) => c.id === inv.partyId);
       if (cust && typeof inv.previousBalance === "number") {
@@ -727,6 +720,7 @@ const App = () => {
     };
   };
 
+  // تطبيق أثر فاتورة جديدة أو معدّلة
   const applyInvoiceImpact = (
     inv,
     { nextFinished, nextRaw, nextCustomers, nextSuppliers, nextTreasuries }
@@ -737,6 +731,7 @@ const App = () => {
     const updatedSuppliers = nextSuppliers.map((s) => ({ ...s }));
     const updatedTreasuries = { ...nextTreasuries };
 
+    // 1. تحديث المخزون
     (inv.items || []).forEach((item) => {
       if (inv.kind === "sale") {
         const target = updatedFinished.find((p) => p.id === item.productId);
@@ -756,6 +751,7 @@ const App = () => {
     const total = Number(inv.total || 0);
     const paid = inv.paymentMethod === "credit" ? 0 : Number(inv.paidAmount || 0);
 
+    // 2. تحديث الخزينة
     if (paid > 0 && updatedTreasuries[inv.paymentMethod] !== undefined) {
       if (inv.kind === "sale" || inv.kind === "purchase_return") {
         updatedTreasuries[inv.paymentMethod] = Number(
@@ -768,6 +764,7 @@ const App = () => {
       }
     }
 
+    // 3. حساب الرصيد السابق والرصيد الجديد
     let previousBalance = 0;
     let newBalance = 0;
     const netDelta = total - paid;
@@ -779,6 +776,7 @@ const App = () => {
         if (inv.kind === "sale") {
           newBalance = Number((previousBalance + netDelta).toFixed(2));
         } else if (inv.kind === "sale_return") {
+          // مرتجع البيع يخفض مديونية العميل (أو يرد له المدفوع)
           newBalance = Number((previousBalance - (total - paid)).toFixed(2));
         }
         cust.balance = newBalance;
@@ -977,6 +975,7 @@ const App = () => {
     showToast("تم حذف الفاتورة وعكس أثرها بنجاح.", "warning");
   };
 
+  // تسجيل سندات التحصيل / السداد / المصاريف من الخزائن الثلاثة
   const handleSaveVoucher = async (e) => {
     e.preventDefault();
     const amount = Number(voucherForm.amount || 0);
@@ -994,6 +993,7 @@ const App = () => {
     let expenseCategory = "";
 
     if (voucherForm.type === "receipt") {
+      // تحصيل من عميل -> يزود الخزينة ويخفض مديونية العميل
       const cust = nextCustomers.find((c) => c.id === voucherForm.partyId);
       if (!cust) return;
       partyName = cust.name;
@@ -1002,6 +1002,7 @@ const App = () => {
       );
       cust.balance = Number((Number(cust.balance) - amount).toFixed(2));
     } else if (voucherForm.type === "payment") {
+      // سداد لمورد -> يخصم من الخزينة ويخفض مستحق المورد
       const supp = nextSuppliers.find((s) => s.id === voucherForm.partyId);
       if (!supp) return;
       partyName = supp.name;
@@ -1010,6 +1011,7 @@ const App = () => {
       );
       supp.balance = Number((Number(supp.balance) - amount).toFixed(2));
     } else {
+      // مصروف صناعي أو إداري -> يخصم من الخزينة
       const acc = accountsTree.find((a) => a.id === voucherForm.partyId);
       if (!acc) return;
       partyName = acc.name;
@@ -1070,6 +1072,7 @@ const App = () => {
     showToast("تم تسجيل الحركة المالية وتحديث الخزينة بنجاح.");
   };
 
+  // إضافة بند في شجرة الحسابات
   const handleAddAccountItem = async (e) => {
     e.preventDefault();
     if (!newAccountForm.name.trim()) return;
@@ -1085,6 +1088,7 @@ const App = () => {
     showToast("تمت إضافة البند إلى شجرة الحسابات.");
   };
 
+  // إضافة صنف جديد وتعديل الحد الأدنى يدوياً
   const handleAddInventoryProduct = async (e) => {
     e.preventDefault();
     if (!newProductForm.name.trim()) return;
@@ -1125,6 +1129,7 @@ const App = () => {
     showToast("تم تحديث الحد الأدنى للصنف.");
   };
 
+  // تسجيل الإنتاج اليومي وخصم الخامات المستهلكة تلقائياً
   const handleSaveProduction = async (e) => {
     e.preventDefault();
     const producedQty = Number(productionForm.producedQty || 0);
@@ -1186,6 +1191,7 @@ const App = () => {
     showToast("تمت إضافة الإنتاج إلى المخزن وخصم الخامات المستهلكة.");
   };
 
+  // إضافة عميل أو مورد جديد
   const handleAddParty = async (e) => {
     e.preventDefault();
     if (!newPartyForm.name.trim()) return;
@@ -1212,6 +1218,7 @@ const App = () => {
     showToast("تمت إضافة الحساب بنجاح.");
   };
 
+  // إضافة موظف وتحديد صلاحياته
   const handleAddUser = async (e) => {
     e.preventDefault();
     if (!newUserForm.name.trim() || !newUserForm.username.trim() || !newUserForm.password.trim()) {
@@ -1257,6 +1264,7 @@ const App = () => {
     await persistCloudState({ users: nextUsers });
   };
 
+  // بناء كشف الحساب التفصيلي مع عرض (اسم المنتج × الكمية × السعر) في البيان
   const buildPartyStatement = (partyType, partyId) => {
     const list = partyType === "customer" ? customers : suppliers;
     const party = list.find((p) => p.id === partyId) || list[0];
@@ -1332,6 +1340,7 @@ const App = () => {
     return { party, rows };
   };
 
+  // شاشة تسجيل الدخول
   if (!currentUser) {
     return (
       <AppErrorBoundary>
@@ -1435,6 +1444,7 @@ const App = () => {
   return (
     <AppErrorBoundary>
       <div dir="rtl" className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
+        {/* أنماط الطباعة الخاصة بـ A4 والريسيت الحراري 80mm */}
         <style>{`
           @media print {
             body * {
@@ -1459,6 +1469,7 @@ const App = () => {
           }
         `}</style>
 
+        {/* إشعار عائم */}
         {toast && (
           <div className="fixed bottom-5 left-5 z-50 no-print">
             <div
@@ -1476,6 +1487,7 @@ const App = () => {
           </div>
         )}
 
+        {/* الشريط العلوي */}
         <header className="bg-white border-b border-slate-200 px-4 lg:px-6 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30 no-print">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-emerald-700 text-white flex items-center justify-center shadow-sm">
@@ -1507,7 +1519,9 @@ const App = () => {
           </div>
         </header>
 
+        {/* جسم النظام: قائمة جانبية + محتوى */}
         <div className="flex-1 max-w-[1440px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 p-4 lg:p-6">
+          {/* القائمة الجانبية */}
           <aside className="lg:col-span-3 xl:col-span-2 bg-white rounded-2xl border border-slate-200 p-3 h-fit shadow-sm no-print">
             <nav className="space-y-1">
               {allowedNavItems.map((item) => {
@@ -1536,7 +1550,9 @@ const App = () => {
             </div>
           </aside>
 
+          {/* المحتوى الرئيسي */}
           <main className="lg:col-span-9 xl:col-span-10 space-y-6">
+            {/* 1. لوحة القيادة */}
             {activeTab === "dashboard" && (
               <div className="space-y-6">
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -1566,6 +1582,7 @@ const App = () => {
                   </div>
                 </div>
 
+                {/* أرصدة الخزائن الثلاث */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center justify-between">
                     <div>
@@ -1606,6 +1623,7 @@ const App = () => {
               </div>
             )}
 
+            {/* 2 & 3. قسم المبيعات والمرتجعات / المشتريات والمرتجعات مع التعديل والحذف والسائق والتاريخ */}
             {(activeTab === "sales" || activeTab === "purchases") && (
               <div className="space-y-6">
                 <form
@@ -1714,6 +1732,7 @@ const App = () => {
                     </div>
                   </div>
 
+                  {/* إضافة أصناف للفاتورة */}
                   <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                     <div className="sm:col-span-5">
                       <label className="block text-xs font-bold text-slate-700 mb-1">الصنف</label>
@@ -1765,6 +1784,7 @@ const App = () => {
                     </div>
                   </div>
 
+                  {/* جدول أصناف الفاتورة الحالية */}
                   <div className="overflow-x-auto border border-slate-200 rounded-xl">
                     <table className="w-full text-xs text-right">
                       <thead className="bg-slate-100 text-slate-700 font-bold">
@@ -1808,6 +1828,7 @@ const App = () => {
                     </table>
                   </div>
 
+                  {/* السداد والرصيد السابق والحالي */}
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-4 bg-emerald-50/60 border border-emerald-200/70 rounded-2xl p-4">
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">طريقة السداد</label>
@@ -1867,6 +1888,7 @@ const App = () => {
                   </div>
                 </form>
 
+                {/* سجل الفواتير مع أزرار التعديل والحذف والطباعة (A4 و 80mm) */}
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                   <h3 className="text-sm font-extrabold text-slate-800 mb-3">سجل الفواتير المسجلة</h3>
                   <div className="overflow-x-auto">
@@ -1975,6 +1997,7 @@ const App = () => {
               </div>
             )}
 
+            {/* 4. المخازن والحد الأدنى المخصص لكل منتج */}
             {activeTab === "inventory" && (
               <div className="space-y-6">
                 <form
@@ -2032,6 +2055,7 @@ const App = () => {
                   </div>
                 </form>
 
+                {/* جدول مخزن المنتج التام */}
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                   <h3 className="text-sm font-extrabold text-slate-800 mb-3">مخزن المنتج التام (الألبان والأجبان)</h3>
                   <div className="overflow-x-auto">
@@ -2081,6 +2105,7 @@ const App = () => {
                   </div>
                 </div>
 
+                {/* جدول مخزن الخامات والعبوات */}
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                   <h3 className="text-sm font-extrabold text-slate-800 mb-3">مخزن الخامات ومستلزمات التعبئة</h3>
                   <div className="overflow-x-auto">
@@ -2132,6 +2157,7 @@ const App = () => {
               </div>
             )}
 
+            {/* 5. الإنتاج اليومي وخصم الخامات المستهلكة */}
             {activeTab === "production" && (
               <div className="space-y-6">
                 <form
@@ -2292,6 +2318,7 @@ const App = () => {
               </div>
             )}
 
+            {/* 6. الخزائن الثلاث والمصاريف (صناعية وإدارية) */}
             {activeTab === "treasury" && (
               <div className="space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -2434,6 +2461,7 @@ const App = () => {
                   </div>
                 </form>
 
+                {/* شجرة حسابات المصاريف */}
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
                   <h3 className="text-sm font-extrabold text-slate-800">شجرة حسابات المصاريف (صناعية / إدارية)</h3>
                   <form onSubmit={handleAddAccountItem} className="flex flex-wrap gap-3">
@@ -2484,6 +2512,7 @@ const App = () => {
               </div>
             )}
 
+            {/* 7. كشوف الحسابات التفصيلية (مع عرض كمية كل منتج وسعره في البيان) */}
             {activeTab === "accounts" && (
               <div className="space-y-6">
                 <form
@@ -2631,6 +2660,7 @@ const App = () => {
               </div>
             )}
 
+            {/* 8. رقابة الحركات اليومية للمدير المالي */}
             {activeTab === "audit" && (
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
@@ -2714,6 +2744,7 @@ const App = () => {
               </div>
             )}
 
+            {/* 9. إدارة الموظفين والصلاحيات */}
             {activeTab === "users" && (
               <div className="space-y-6">
                 <form
@@ -2795,6 +2826,7 @@ const App = () => {
           </main>
         </div>
 
+        {/* نافذة تأكيد حذف الفاتورة */}
         {deleteConfirmId && (
           <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 no-print">
             <div className="max-w-sm w-full bg-white rounded-2xl p-6 shadow-2xl border border-slate-200 text-center space-y-4">
@@ -2823,6 +2855,7 @@ const App = () => {
           </div>
         )}
 
+        {/* نافذة معاينة وطباعة الفواتير وكشوف الحسابات (A4 و ريسيت حراري 80mm) */}
         {printModal.open && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto">
             <div className="max-w-4xl w-full bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto">
@@ -2878,6 +2911,7 @@ const App = () => {
                       : "w-full max-w-[210mm] p-6 text-xs leading-relaxed"
                   }`}
                 >
+                  {/* ترويسة الشركة الرسمية */}
                   <div className="border-b-2 border-slate-800 pb-2.5 mb-3 text-center">
                     <div className="font-extrabold text-sm">{FACTORY_INFO.name}</div>
                     <div className="text-[10px] text-slate-700 mt-0.5">{FACTORY_INFO.address}</div>
@@ -2989,6 +3023,7 @@ const App = () => {
           </div>
         )}
 
+        {/* التذييل الرسمي */}
         <footer className="bg-white border-t border-slate-200 px-4 py-3 text-center text-xs text-slate-600 font-semibold no-print">
           {FACTORY_INFO.copyright}
         </footer>
