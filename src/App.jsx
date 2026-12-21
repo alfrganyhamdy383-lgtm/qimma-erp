@@ -209,17 +209,20 @@ const ITEM_TYPE_LABELS = {
   raw: "خامة",
   semi_finished: "نصف مصنع",
   finished: "منتج نهائي",
+  trading: "صنف تجاري",
 };
 
 const WAREHOUSE_LABELS = {
   raw_store: "مخزن الخامات",
   semi_store: "مخزن الإنتاج / النصف مصنع",
   finished_store: "مخزن التام",
+  trading_store: "مخزن الأصناف التجارية",
 };
 
 const getDefaultWarehouseForType = (itemType) => {
   if (itemType === "raw") return "raw_store";
   if (itemType === "semi_finished") return "semi_store";
+  if (itemType === "trading") return "trading_store";
   return "finished_store";
 };
 
@@ -1060,6 +1063,7 @@ const App = () => {
   }, [suppliers]);
 
   const getCatalogForKind = (kind) => {
+    const tradingItems = finishedGoods.filter((f) => !f.archived && f.itemType === "trading");
     if (kind === "sale" || kind === "sale_return") {
       if (invoiceSalesStoreSource === "raw_store") {
         return rawMaterials.filter(
@@ -1071,6 +1075,9 @@ const App = () => {
           (it) => !it.archived && it.itemType === "semi_finished"
         );
       }
+      if (invoiceSalesStoreSource === "trading_store") {
+        return tradingItems;
+      }
       if (invoiceSalesStoreSource === "finished_store") {
         return finishedGoods.filter(
           (f) => !f.archived && (f.itemType || "finished") === "finished"
@@ -1078,7 +1085,10 @@ const App = () => {
       }
       return finishedGoods.filter((f) => !f.archived);
     }
-    return rawMaterials.filter((r) => !r.archived);
+    return [
+      ...rawMaterials.filter((r) => !r.archived),
+      ...tradingItems.map((t) => ({ ...t, _store: "finished" })),
+    ];
   };
 
   const getPartyListForKind = (kind) => {
@@ -1137,6 +1147,8 @@ const App = () => {
         ? prod._store === "raw"
           ? "raw"
           : "finished"
+        : prod._store === "finished" || prod.itemType === "trading"
+        ? "finished"
         : "raw";
 
     setInvoiceForm((prev) => {
@@ -1211,12 +1223,20 @@ const App = () => {
     const updatedTreasuries = nextTreasuriesList.map((t) => ({ ...t }));
 
     (inv.items || []).forEach((item) => {
-      const isRawLine = item.sourceStore === "raw" || updatedRaw.some((r) => r.id === item.productId);
-      const targetList = inv.kind === "sale" || inv.kind === "sale_return"
-        ? isRawLine
-          ? updatedRaw
-          : updatedFinished
-        : updatedRaw;
+      const isFinishedOrTradingLine =
+        item.sourceStore === "finished" ||
+        updatedFinished.some((f) => f.id === item.productId && f.itemType === "trading");
+      const isRawLine =
+        !isFinishedOrTradingLine &&
+        (item.sourceStore === "raw" || updatedRaw.some((r) => r.id === item.productId));
+      const targetList =
+        inv.kind === "sale" || inv.kind === "sale_return"
+          ? isRawLine
+            ? updatedRaw
+            : updatedFinished
+          : isFinishedOrTradingLine
+          ? updatedFinished
+          : updatedRaw;
       const target = targetList.find((p) => p.id === item.productId);
       if (target) {
         if (inv.kind === "sale" || inv.kind === "purchase_return") {
@@ -1278,12 +1298,20 @@ const App = () => {
     const updatedTreasuries = nextTreasuriesList.map((t) => ({ ...t }));
 
     (inv.items || []).forEach((item) => {
-      const isRawLine = item.sourceStore === "raw" || updatedRaw.some((r) => r.id === item.productId);
-      const targetList = inv.kind === "sale" || inv.kind === "sale_return"
-        ? isRawLine
-          ? updatedRaw
-          : updatedFinished
-        : updatedRaw;
+      const isFinishedOrTradingLine =
+        item.sourceStore === "finished" ||
+        updatedFinished.some((f) => f.id === item.productId && f.itemType === "trading");
+      const isRawLine =
+        !isFinishedOrTradingLine &&
+        (item.sourceStore === "raw" || updatedRaw.some((r) => r.id === item.productId));
+      const targetList =
+        inv.kind === "sale" || inv.kind === "sale_return"
+          ? isRawLine
+            ? updatedRaw
+            : updatedFinished
+          : isFinishedOrTradingLine
+          ? updatedFinished
+          : updatedRaw;
       const target = targetList.find((p) => p.id === item.productId);
       if (target) {
         if (inv.kind === "sale" || inv.kind === "purchase_return") {
@@ -3504,6 +3532,21 @@ const App = () => {
       <div dir="rtl" className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
         <style>{`
           @media print {
+            @page {
+              size: A4 portrait;
+              margin: 6mm;
+            }
+            body.print-thermal-80 {
+              @page {
+                size: 80mm auto;
+                margin: 2mm;
+              }
+            }
+            html, body {
+              height: auto !important;
+              overflow: visible !important;
+              background: #ffffff !important;
+            }
             body * {
               visibility: hidden !important;
               color: #000000 !important;
@@ -3517,11 +3560,18 @@ const App = () => {
             }
             #print-area {
               position: fixed !important;
-              inset: 0 !important;
+              top: 0 !important;
+              right: 0 !important;
+              left: 0 !important;
               width: 100% !important;
+              max-height: 100vh !important;
+              overflow: hidden !important;
+              break-inside: avoid !important;
+              page-break-inside: avoid !important;
+              page-break-after: avoid !important;
               background: #ffffff !important;
               margin: 0 !important;
-              padding: 8px !important;
+              padding: 6px !important;
               box-shadow: none !important;
               border: none !important;
             }
@@ -4148,6 +4198,7 @@ const App = () => {
                           className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
                         >
                           <option value="finished_all">مخزن التام / المنتجات</option>
+                          <option value="trading_store">مخزن الأصناف التجارية (بيع مباشر)</option>
                           <option value="raw_store">مخزن الخامات (بيع خامة مباشرة)</option>
                           <option value="semi_store">مخزن نصف المصنع (بيع نصف مصنع)</option>
                         </select>
@@ -4482,6 +4533,7 @@ const App = () => {
                       <option value="raw">خامة</option>
                       <option value="semi_finished">نصف مصنع</option>
                       <option value="finished">منتج نهائي</option>
+                      <option value="trading">صنف تجاري</option>
                     </select>
                   </div>
 
@@ -4502,6 +4554,7 @@ const App = () => {
                       <option value="raw_store">مخزن الخامات</option>
                       <option value="semi_store">مخزن الإنتاج / النصف مصنع</option>
                       <option value="finished_store">مخزن التام</option>
+                      <option value="trading_store">مخزن الأصناف التجارية</option>
                     </select>
                   </div>
 
@@ -7489,7 +7542,12 @@ const App = () => {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => window.print()}
+                    onClick={() => {
+                      const isThermal = printModal.paperSize === "thermal80";
+                      document.body.classList.toggle("print-thermal-80", isThermal);
+                      window.print();
+                      setTimeout(() => document.body.classList.remove("print-thermal-80"), 300);
+                    }}
                     className="px-4 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-1.5"
                   >
                     <Icon name="Printer" className="w-4 h-4" />
