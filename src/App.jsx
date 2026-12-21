@@ -7538,20 +7538,9 @@ const App = () => {
 
                 {printModal.type === "invoice" && printModal.data && (
                   <div className="space-y-3">
-                    <div className="flex flex-wrap justify-between gap-2 font-bold">
-                      <span>
-                        {printModal.data.kind === "sale"
-                          ? "فاتورة مبيعات"
-                          : printModal.data.kind === "sale_return"
-                          ? "فاتورة مرتجع مبيعات"
-                          : printModal.data.kind === "purchase"
-                          ? "فاتورة توريد خامات"
-                          : "فاتورة مرتجع توريد"}{" "}
-                        رقم: {printModal.data.id}
-                      </span>
-                      <span>
-                        التاريخ: {printModal.data.date} {printModal.data.time || ""}
-                      </span>
+                    <div className="flex flex-wrap justify-between items-center gap-2 font-bold">
+                      <span>فاتورة رقم: {printModal.data.id}</span>
+                      <span>التاريخ: {printModal.data.date}</span>
                     </div>
                     <div className="flex flex-wrap justify-between gap-2">
                       <span>
@@ -7610,15 +7599,9 @@ const App = () => {
                       </div>
                     </div>
 
-                    <div className="border border-black p-2.5 mt-3 space-y-3 text-[11px]">
-                      <div className="font-bold leading-relaxed">
-                        {FACTORY_INFO.invoicePledge}
-                      </div>
-                      <div className="flex justify-between items-end pt-2 text-[11px] font-bold">
-                        <div>الاسم: .................................</div>
-                        <div>التوقيع: .................................</div>
-                        <div>التاريخ: ..... / ..... / 2026</div>
-                      </div>
+                    <div className="border border-black p-3 mt-3 text-center text-[12px] font-bold">
+                      <div>التوقيع</div>
+                      <div className="mt-8 border-b border-black w-3/4 mx-auto" />
                     </div>
                   </div>
                 )}
