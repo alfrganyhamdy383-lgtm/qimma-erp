@@ -205,17 +205,33 @@ const ITEM_TYPE_LABELS = {
   raw: "خامة",
   semi_finished: "نصف مصنع",
   finished: "منتج نهائي",
+  commercial: "تجاري",
 };
 
 const WAREHOUSE_LABELS = {
   raw_store: "مخزن الخامات",
   semi_store: "مخزن الإنتاج / النصف مصنع",
   finished_store: "مخزن التام",
+  commercial_store: "مخزن التجاري",
 };
+
+const DEFAULT_MEASUREMENT_UNITS = [
+  "كجم",
+  "لتر",
+  "قطعة",
+  "كرتونة",
+  "علبة",
+  "باكت",
+  "جركن",
+  "صفيحة",
+  "شيكارة",
+  "متر",
+];
 
 const getDefaultWarehouseForType = (itemType) => {
   if (itemType === "raw") return "raw_store";
   if (itemType === "semi_finished") return "semi_store";
+  if (itemType === "commercial") return "commercial_store";
   return "finished_store";
 };
 
@@ -360,6 +376,8 @@ const App = () => {
   const [auditLogs, setAuditLogs] = useState([]);
   const [deletedRecords, setDeletedRecords] = useState([]);
   const [partyProductPrices, setPartyProductPrices] = useState({});
+  const [measurementUnits, setMeasurementUnits] = useState(DEFAULT_MEASUREMENT_UNITS);
+  const [newUnitInput, setNewUnitInput] = useState("");
   const [balanceSheetConfig, setBalanceSheetConfig] = useState(INITIAL_BALANCE_SHEET_CONFIG);
 
   const [dashboardPeriod, setDashboardPeriod] = useState("month");
@@ -418,6 +436,7 @@ const App = () => {
     auditLogs,
     deletedRecords,
     partyProductPrices,
+    measurementUnits,
     balanceSheetConfig,
   };
 
@@ -599,6 +618,9 @@ const App = () => {
         if (Array.isArray(data.nettingEntries)) setNettingEntries(data.nettingEntries);
         if (Array.isArray(data.auditLogs)) setAuditLogs(data.auditLogs);
         if (Array.isArray(data.deletedRecords)) setDeletedRecords(data.deletedRecords);
+        if (Array.isArray(data.measurementUnits) && data.measurementUnits.length) {
+          setMeasurementUnits(data.measurementUnits);
+        }
         if (data.partyProductPrices && typeof data.partyProductPrices === "object") {
           setPartyProductPrices(data.partyProductPrices);
         }
@@ -667,6 +689,7 @@ const App = () => {
       auditLogs: [],
       deletedRecords: [],
       partyProductPrices: {},
+      measurementUnits: DEFAULT_MEASUREMENT_UNITS,
       balanceSheetConfig: INITIAL_BALANCE_SHEET_CONFIG,
     };
     setFinishedGoods([]);
@@ -684,6 +707,7 @@ const App = () => {
     setAuditLogs([]);
     setDeletedRecords([]);
     setPartyProductPrices({});
+    setMeasurementUnits(DEFAULT_MEASUREMENT_UNITS);
     setBalanceSheetConfig(INITIAL_BALANCE_SHEET_CONFIG);
     await persistCloudState(zeroState, true);
     showToast("تم تصفير النظام بالكامل ومسح جميع العمليات بنجاح.");
@@ -747,6 +771,10 @@ const App = () => {
         nettingEntries: Array.isArray(d.nettingEntries) ? d.nettingEntries : [],
         auditLogs: Array.isArray(d.auditLogs) ? d.auditLogs : [],
         deletedRecords: Array.isArray(d.deletedRecords) ? d.deletedRecords : [],
+        measurementUnits:
+          Array.isArray(d.measurementUnits) && d.measurementUnits.length
+            ? d.measurementUnits
+            : DEFAULT_MEASUREMENT_UNITS,
         partyProductPrices:
           d.partyProductPrices && typeof d.partyProductPrices === "object" ? d.partyProductPrices : {},
         balanceSheetConfig:
@@ -770,6 +798,7 @@ const App = () => {
       setNettingEntries(nextState.nettingEntries);
       setAuditLogs(nextState.auditLogs);
       setDeletedRecords(nextState.deletedRecords);
+      setMeasurementUnits(nextState.measurementUnits);
       setPartyProductPrices(nextState.partyProductPrices);
       setBalanceSheetConfig(nextState.balanceSheetConfig);
 
@@ -1046,6 +1075,11 @@ const App = () => {
           (it) => !it.archived && it.itemType === "semi_finished"
         );
       }
+      if (invoiceSalesStoreSource === "commercial_store") {
+        return allInventoryItems.filter(
+          (it) => !it.archived && it.itemType === "commercial"
+        );
+      }
       if (invoiceSalesStoreSource === "finished_store") {
         return finishedGoods.filter(
           (f) => !f.archived && (f.itemType || "finished") === "finished"
@@ -1053,7 +1087,9 @@ const App = () => {
       }
       return finishedGoods.filter((f) => !f.archived);
     }
-    return rawMaterials.filter((r) => !r.archived);
+    return allInventoryItems.filter(
+      (it) => !it.archived && (it.itemType === "raw" || it.itemType === "commercial")
+    );
   };
 
   const getPartyListForKind = (kind) => {
@@ -1738,6 +1774,25 @@ const App = () => {
 
     setTransferForm((prev) => ({ ...prev, amount: "", notes: "" }));
     showToast("تم تنفيذ التحويل بين الخزائن وتحديث الأرصدة.");
+  };
+
+  const handleAddMeasurementUnit = async () => {
+    const clean = newUnitInput.trim();
+    if (!clean) return;
+    if (measurementUnits.includes(clean)) {
+      setNewProductForm((prev) => ({ ...prev, unit: clean }));
+      setItemEditModal((prev) => (prev.open ? { ...prev, unit: clean } : prev));
+      setNewUnitInput("");
+      showToast("هذه الوحدة موجودة بالفعل وتم اختيارها.");
+      return;
+    }
+    const nextUnits = [...measurementUnits, clean];
+    setMeasurementUnits(nextUnits);
+    setNewProductForm((prev) => ({ ...prev, unit: clean }));
+    setItemEditModal((prev) => (prev.open ? { ...prev, unit: clean } : prev));
+    setNewUnitInput("");
+    await persistCloudState({ measurementUnits: nextUnits });
+    showToast(`تمت إضافة وحدة القياس (${clean}) بنجاح.`);
   };
 
   const handleAddInventoryProduct = async (e) => {
@@ -4008,6 +4063,7 @@ const App = () => {
                           className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
                         >
                           <option value="finished_all">مخزن التام / المنتجات</option>
+                          <option value="commercial_store">مخزن التجاري (بيع صنف تجاري)</option>
                           <option value="raw_store">مخزن الخامات (بيع خامة مباشرة)</option>
                           <option value="semi_store">مخزن نصف المصنع (بيع نصف مصنع)</option>
                         </select>
@@ -4342,6 +4398,7 @@ const App = () => {
                       <option value="raw">خامة</option>
                       <option value="semi_finished">نصف مصنع</option>
                       <option value="finished">منتج نهائي</option>
+                      <option value="commercial">تجاري (شراء وبيع بدون تصنيع)</option>
                     </select>
                   </div>
 
@@ -4362,6 +4419,7 @@ const App = () => {
                       <option value="raw_store">مخزن الخامات</option>
                       <option value="semi_store">مخزن الإنتاج / النصف مصنع</option>
                       <option value="finished_store">مخزن التام</option>
+                      <option value="commercial_store">مخزن التجاري</option>
                     </select>
                   </div>
 
@@ -4372,19 +4430,42 @@ const App = () => {
                       required
                       value={newProductForm.name}
                       onChange={(e) => setNewProductForm({ ...newProductForm, name: e.target.value })}
-                      placeholder="مثال: لبن خام / قشطة / جبن أبيض"
+                      placeholder="مثال: لبن خام / قشطة / جبن أبيض / صنف تجاري"
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">الوحدة</label>
-                    <input
-                      type="text"
-                      value={newProductForm.unit}
-                      onChange={(e) => setNewProductForm({ ...newProductForm, unit: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                    />
+                  <div className="lg:col-span-2">
+                    <label className="block text-xs font-bold text-slate-700 mb-1">وحدة القياس</label>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={newProductForm.unit}
+                        onChange={(e) => setNewProductForm({ ...newProductForm, unit: e.target.value })}
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+                      >
+                        {measurementUnits.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-1 mt-1.5">
+                      <input
+                        type="text"
+                        value={newUnitInput}
+                        onChange={(e) => setNewUnitInput(e.target.value)}
+                        placeholder="وحدة جديدة..."
+                        className="w-full px-2 py-1 rounded-lg border border-slate-300 text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddMeasurementUnit}
+                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold shrink-0"
+                      >
+                        + وحدة
+                      </button>
+                    </div>
                   </div>
 
                   <div>
@@ -7089,14 +7170,34 @@ const App = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">الوحدة</label>
-                  <input
-                    type="text"
-                    required
+                  <label className="block font-bold text-slate-700 mb-1">وحدة القياس</label>
+                  <select
                     value={itemEditModal.unit}
                     onChange={(e) => setItemEditModal({ ...itemEditModal, unit: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                  />
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                  >
+                    {measurementUnits.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center gap-1 mt-1">
+                    <input
+                      type="text"
+                      value={newUnitInput}
+                      onChange={(e) => setNewUnitInput(e.target.value)}
+                      placeholder="إضافة وحدة..."
+                      className="w-full px-2 py-1 rounded-lg border border-slate-300 text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddMeasurementUnit}
+                      className="px-2 py-1 rounded-lg bg-slate-800 text-white text-[11px] font-bold shrink-0"
+                    >
+                      + وحدة
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">تصنيف الصنف</label>
@@ -7115,6 +7216,7 @@ const App = () => {
                     <option value="raw">خامة</option>
                     <option value="semi_finished">نصف مصنع</option>
                     <option value="finished">منتج نهائي</option>
+                    <option value="commercial">تجاري (شراء وبيع بدون تصنيع)</option>
                   </select>
                 </div>
                 <div>
@@ -7127,6 +7229,7 @@ const App = () => {
                     <option value="raw_store">مخزن الخامات</option>
                     <option value="semi_store">مخزن الإنتاج / النصف مصنع</option>
                     <option value="finished_store">مخزن التام</option>
+                    <option value="commercial_store">مخزن التجاري</option>
                   </select>
                 </div>
                 <div>
