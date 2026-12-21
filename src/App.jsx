@@ -7,8 +7,6 @@ import { getFirestore, doc, setDoc, onSnapshot } from "firebase/firestore";
 // بيانات المصنع الرسمية والإدارة
 const FACTORY_INFO = {
   name: "شركة القمة لمنتجات الألبان",
-  commercialRegister: "30930",
-  taxCard: "142/5/00942/131/20/02",
   salesPhone: "01050585001",
   supplyPhone: "01050585003",
   address: "شوغي _ سيدي سالم _ كفرالشيخ _ مصر",
@@ -16,9 +14,6 @@ const FACTORY_INFO = {
   financialManager: "محمود فوزي سالم",
   copyright: "جميع الحقوق محفوظة للمهندس محمود فوزي سالم 01007895652",
 };
-
-const SALES_PLEDGE_TEXT =
-  "أقر أنا الموقع أدناه، وبصفتي المفوض بالتوقيع عن الشركة المذكورة بأنني قد استلمت البضاعة الموضحة بحالة جيدة واتعهد بسدادقيمتها خلال الفترة المتفق عليها التوقيع /";
 
 const SESSION_STORAGE_KEY = "qimma_erp_current_user";
 
@@ -431,9 +426,11 @@ const App = () => {
     data: null,
   });
 
+  // بحث سجل الفواتير بالاسم أو بالتاريخ
   const [invoiceHistorySearchName, setInvoiceHistorySearchName] = useState("");
   const [invoiceHistorySearchDate, setInvoiceHistorySearchDate] = useState("");
 
+  // نماذج الفواتير: الوضع الافتراضي لطريقة السداد دائماً «آجل» ("credit")
   const [invoiceCustomerCategory, setInvoiceCustomerCategory] = useState("ALL");
   const [invoicePartySearch, setInvoicePartySearch] = useState("");
   const [invoiceSalesStoreSource, setInvoiceSalesStoreSource] = useState("finished_all");
@@ -3327,19 +3324,6 @@ const App = () => {
       .toFixed(2)
   );
 
-  const isPrintSalesInvoice =
-    printModal.type === "invoice" &&
-    (printModal.data?.kind === "sale" || printModal.data?.kind === "sale_return");
-
-  const printInvoiceBadgeLabel =
-    printModal.data?.kind === "sale"
-      ? "فاتورة مبيعات"
-      : printModal.data?.kind === "sale_return"
-      ? "فاتورة مرتجع مبيعات"
-      : printModal.data?.kind === "purchase"
-      ? "فاتورة مشتريات"
-      : "فاتورة مرتجع مشتريات";
-
   return (
     <AppErrorBoundary>
       <div dir="rtl" className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
@@ -3402,7 +3386,7 @@ const App = () => {
             <div>
               <h1 className="text-base lg:text-lg font-extrabold text-slate-900">{FACTORY_INFO.name}</h1>
               <p className="text-[11px] text-slate-500">
-                {FACTORY_INFO.address} • س.ت: {FACTORY_INFO.commercialRegister} • ب.ض: {FACTORY_INFO.taxCard}
+                {FACTORY_INFO.address} • مبيعات: {FACTORY_INFO.salesPhone} • توريد: {FACTORY_INFO.supplyPhone}
               </p>
             </div>
           </div>
@@ -3471,7 +3455,6 @@ const App = () => {
           </aside>
 
           <main className="lg:col-span-9 xl:col-span-10 space-y-6">
-            {/* باقي التبويبات كما هي في الملف الأصلي */}
             {activeTab === "dashboard" && (
               <div className="space-y-6">
                 <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
@@ -3822,7 +3805,7 @@ const App = () => {
                         ? `تعديل الفاتورة رقم ${invoiceForm.editingId}`
                         : activeTab === "sales"
                         ? "إصدار فاتورة مبيعات / مرتجع عميل"
-                        : "إصدار فاتورة مشتريات (توريد خامات) / مرتجع مورد"}
+                        : "إصدار فاتورة توريد خامات / مرتجع مورد"}
                     </h2>
 
                     {invoiceForm.editingId && (
@@ -3873,8 +3856,8 @@ const App = () => {
                           </>
                         ) : (
                           <>
-                            <option value="purchase">فاتورة مشتريات / توريد خامات من مورد</option>
-                            <option value="purchase_return">فاتورة مرتجع مشتريات إلى مورد</option>
+                            <option value="purchase">فاتورة توريد خامات من مورد</option>
+                            <option value="purchase_return">فاتورة مرتجع توريد إلى مورد</option>
                           </>
                         )}
                       </select>
@@ -4298,7 +4281,6 @@ const App = () => {
               </div>
             )}
 
-            {/* باقي الشاشات (inventory, production, treasury, accounts, balance_sheet, audit, users) */}
             {activeTab === "inventory" && (
               <div className="space-y-6">
                 <form
@@ -4626,164 +4608,2972 @@ const App = () => {
               </div>
             )}
 
-            {/* نافذة الطباعة المحدثة */}
-            {printModal.open && (
-              <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-                <div className="bg-white rounded-2xl max-w-3xl w-full p-5 shadow-2xl space-y-4 my-auto">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 no-print">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-slate-700">مقاس الطباعة:</span>
-                      <button
-                        type="button"
-                        onClick={() => setPrintModal({ ...printModal, paperSize: "a4" })}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-                          printModal.paperSize === "a4"
-                            ? "bg-slate-900 text-white"
-                            : "bg-slate-100 text-slate-700"
-                        }`}
-                      >
-                        A4 قياسي
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPrintModal({ ...printModal, paperSize: "thermal80" })}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-                          printModal.paperSize === "thermal80"
-                            ? "bg-emerald-700 text-white"
-                            : "bg-slate-100 text-slate-700"
-                        }`}
-                      >
-                        حراري 80mm
-                      </button>
+            {activeTab === "production" && (
+              <div className="space-y-6">
+                <form
+                  onSubmit={handleSaveProduction}
+                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-base font-extrabold text-slate-900">
+                        {editingProductionId
+                          ? `تعديل أمر الإنتاج رقم ${editingProductionId}`
+                          : "تسجيل أمر إنتاج وحساب التكلفة المحاسبية للمنتج"}
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        تكلفة الوحدة = (الخامات ونصف المصنع والتعبئة + الأجور المباشرة + التكاليف الصناعية غير المباشرة) ÷ الكمية المنتجة
+                      </p>
                     </div>
-
-                    <div className="flex items-center gap-2">
+                    {editingProductionId && (
                       <button
                         type="button"
-                        onClick={() => window.print()}
-                        className="px-4 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-1.5"
+                        onClick={() => {
+                          setEditingProductionId(null);
+                          setProductionForm({
+                            finishedId: "",
+                            producedQty: 0,
+                            directLaborCost: 0,
+                            indirectOverheadCost: 0,
+                            date: todayStr(),
+                            consumptions: [],
+                          });
+                        }}
+                        className="px-3 py-1 rounded-xl bg-slate-100 text-xs font-bold"
                       >
-                        <Icon name="Printer" className="w-4 h-4" />
-                        <span>طباعة الآن</span>
+                        إلغاء التعديل
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setPrintModal({ ...printModal, open: false })}
-                        className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
-                      >
-                        إغلاق
-                      </button>
-                    </div>
-                  </div>
-
-                  <div
-                    id="print-area"
-                    className={`bg-white text-black mx-auto ${
-                      printModal.paperSize === "thermal80"
-                        ? "max-w-[300px] text-[11px] p-2 border border-black"
-                        : "w-full text-xs p-4"
-                    }`}
-                  >
-                    <div className="text-center border-b-2 border-black pb-2 mb-3">
-                      <div className="text-base font-black">{FACTORY_INFO.name}</div>
-                      <div className="text-[11px]">{FACTORY_INFO.address}</div>
-                      <div className="text-[11px] font-bold mt-0.5">
-                        س.ت: {FACTORY_INFO.commercialRegister} | ب.ض: {FACTORY_INFO.taxCard}
-                      </div>
-                      <div className="text-[11px]">
-                        مبيعات: {FACTORY_INFO.salesPhone} | توريد: {FACTORY_INFO.supplyPhone}
-                      </div>
-                      {printModal.type === "invoice" && printModal.data && (
-                        <div className="mt-2 inline-block px-3 py-0.5 border-2 border-black font-black text-xs">
-                          {printInvoiceBadgeLabel}
-                        </div>
-                      )}
-                    </div>
-
-                    {printModal.type === "invoice" && printModal.data && (
-                      <div className="space-y-3">
-                        <div className="flex flex-wrap justify-between gap-2 font-bold">
-                          <span>
-                            {printInvoiceBadgeLabel} رقم: {printModal.data.id}
-                          </span>
-                          <span>
-                            التاريخ: {printModal.data.date} {printModal.data.time || ""}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap justify-between gap-2">
-                          <span>
-                            {printModal.data.partyType === "customer" ? "العميل" : "المورد"}:{" "}
-                            <strong>{printModal.data.partyName}</strong>
-                          </span>
-                          <span>السداد: {formatTreasuryLabel(printModal.data.paymentMethod)}</span>
-                        </div>
-                        {printModal.data.driverName && (
-                          <div>
-                            السائق: <strong>{printModal.data.driverName}</strong>
-                          </div>
-                        )}
-
-                        <table className="w-full border-collapse border border-black text-right mt-2">
-                          <thead>
-                            <tr className="bg-slate-200">
-                              <th className="border border-black p-1.5">الصنف</th>
-                              <th className="border border-black p-1.5">الكمية</th>
-                              <th className="border border-black p-1.5">السعر</th>
-                              <th className="border border-black p-1.5">الإجمالي</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {(printModal.data.items || []).map((it, idx) => (
-                              <tr key={idx}>
-                                <td className="border border-black p-1.5">{it.name}</td>
-                                <td className="border border-black p-1.5">
-                                  {it.qty} {it.unit || ""}
-                                </td>
-                                <td className="border border-black p-1.5">{Number(it.price).toLocaleString()}</td>
-                                <td className="border border-black p-1.5 font-bold">
-                                  {Number(it.total).toLocaleString()}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-
-                        <div className="border border-black p-2.5 space-y-1 font-bold">
-                          <div className="flex justify-between">
-                            <span>الرصيد السابق:</span>
-                            <span>{Number(printModal.data.previousBalance || 0).toLocaleString()} ج.م</span>
-                          </div>
-                          <div className="flex justify-between text-sm">
-                            <span>إجمالي الفاتورة:</span>
-                            <span>{Number(printModal.data.total || 0).toLocaleString()} ج.م</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span>المدفوع / المحصل:</span>
-                            <span>{Number(printModal.data.paidAmount || 0).toLocaleString()} ج.م</span>
-                          </div>
-                          <div className="flex justify-between border-t border-black pt-1 text-sm">
-                            <span>الرصيد الجديد:</span>
-                            <span>{Number(printModal.data.newBalance || 0).toLocaleString()} ج.م</span>
-                          </div>
-                        </div>
-
-                        {isPrintSalesInvoice && (
-                          <div className="border-2 border-black p-2.5 mt-3 text-[11px] font-bold leading-relaxed">
-                            <p>{SALES_PLEDGE_TEXT}</p>
-                            <div className="mt-4 flex justify-between items-center">
-                              <span>الاسم: .................................</span>
-                              <span>التوقيع: .................................</span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
                     )}
                   </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">المنتج المنتَج (نهائي / نصف مصنع)</label>
+                      <select
+                        value={productionForm.finishedId}
+                        onChange={(e) => setProductionForm({ ...productionForm, finishedId: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                      >
+                        {producibleTargets.length === 0 ? (
+                          <option value="">أضف منتجاً من شاشة المخازن أولاً</option>
+                        ) : (
+                          producibleTargets.map((fg) => (
+                            <option key={fg.id} value={fg.id}>
+                              {fg.name} [{ITEM_TYPE_LABELS[fg.itemType] || "منتج"}] (رصيد: {fg.stock})
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">الكمية المنتجة الصالحة</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required
+                        value={productionForm.producedQty}
+                        onChange={(e) => setProductionForm({ ...productionForm, producedQty: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        الأجور المباشرة للتشغيلة (ج.م)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={productionForm.directLaborCost}
+                        onChange={(e) =>
+                          setProductionForm({ ...productionForm, directLaborCost: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        تكاليف صناعية غير مباشرة محملة (ج.م)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={productionForm.indirectOverheadCost}
+                        onChange={(e) =>
+                          setProductionForm({ ...productionForm, indirectOverheadCost: e.target.value })
+                        }
+                        placeholder="كهرباء، تبريد، صيانة، إشراف..."
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">تاريخ الإنتاج</label>
+                      <input
+                        type="date"
+                        value={productionForm.date}
+                        onChange={(e) => setProductionForm({ ...productionForm, date: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-800">
+                        الخامات ومواد التعبئة والأصناف نصف المصنعة المكونة للتشغيلة
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setProductionForm((prev) => ({
+                            ...prev,
+                            consumptions: [
+                              ...prev.consumptions,
+                              { materialId: productionComponentOptions[0]?.id || "", qty: 0 },
+                            ],
+                          }))
+                        }
+                        className="px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold"
+                      >
+                        + إضافة خامة / نصف مصنع / عبوة
+                      </button>
+                    </div>
+
+                    {productionForm.consumptions.map((c, idx) => (
+                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                        <div className="sm:col-span-7">
+                          <select
+                            value={c.materialId}
+                            onChange={(e) => {
+                              const nextC = [...productionForm.consumptions];
+                              nextC[idx] = { ...nextC[idx], materialId: e.target.value };
+                              setProductionForm({ ...productionForm, consumptions: nextC });
+                            }}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                          >
+                            {productionComponentOptions.map((rm) => (
+                              <option key={rm.id} value={rm.id}>
+                                [{ITEM_TYPE_LABELS[rm.itemType] || "خامة"}] {rm.name} (متاح: {rm.stock} {rm.unit} — تكلفة:{" "}
+                                {Number(rm.unitCost ?? rm.price ?? 0)} ج.م)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="sm:col-span-3">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={c.qty}
+                            onChange={(e) => {
+                              const nextC = [...productionForm.consumptions];
+                              nextC[idx] = { ...nextC[idx], qty: e.target.value };
+                              setProductionForm({ ...productionForm, consumptions: nextC });
+                            }}
+                            placeholder="الكمية المستهلكة"
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextC = productionForm.consumptions.filter((_, i) => i !== idx);
+                              setProductionForm({ ...productionForm, consumptions: nextC });
+                            }}
+                            className="text-red-600 text-xs font-bold hover:underline"
+                          >
+                            إزالة
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 text-xs">
+                    <div>
+                      <div className="text-slate-500">خامات ونصف مصنع وتعبئة</div>
+                      <div className="font-extrabold text-slate-900 mt-0.5">
+                        {productionCostPreview.materialsCost.toLocaleString()} ج.م
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500">أجور مباشرة</div>
+                      <div className="font-extrabold text-slate-900 mt-0.5">
+                        {productionCostPreview.directLabor.toLocaleString()} ج.م
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500">صناعية غير مباشرة</div>
+                      <div className="font-extrabold text-slate-900 mt-0.5">
+                        {productionCostPreview.indirectOverhead.toLocaleString()} ج.م
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500">إجمالي تكلفة التشغيلة</div>
+                      <div className="font-extrabold text-blue-700 mt-0.5">
+                        {productionCostPreview.totalBatchCost.toLocaleString()} ج.م
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500">تكلفة الوحدة المنتجة</div>
+                      <div className="font-extrabold text-emerald-700 text-sm mt-0.5">
+                        {productionCostPreview.unitCost.toLocaleString()} ج.م
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="px-6 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold"
+                  >
+                    {editingProductionId ? "حفظ تعديل الإنتاج والتكلفة" : "ترحيل الإنتاج واعتماد تكلفة الوحدة"}
+                  </button>
+                </form>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-slate-800">تقرير الإنتاج والتكلفة اليومي</h3>
+                      <p className="text-xs text-slate-500">تفصيل تكلفة كل أمر إنتاج وتكلفة الوحدة الفعلية</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="date"
+                        value={dailyReportDate}
+                        onChange={(e) => setDailyReportDate(e.target.value)}
+                        className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPrintModal({
+                            open: true,
+                            type: "daily_production",
+                            paperSize: "a4",
+                            data: { date: dailyReportDate, logs: dailyProductionReport },
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                      >
+                        طباعة التقرير
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          exportToExcelCSV(
+                            `daily-production-cost-${dailyReportDate}`,
+                            [
+                              "رقم التشغيل",
+                              "التاريخ",
+                              "المنتج",
+                              "الكمية المنتجة",
+                              "تكلفة الخامات والمكونات",
+                              "الأجور المباشرة",
+                              "غير المباشرة",
+                              "إجمالي التكلفة",
+                              "تكلفة الوحدة",
+                            ],
+                            dailyProductionReport.map((l) => [
+                              l.id,
+                              l.date,
+                              l.finishedName,
+                              l.producedQty,
+                              l.materialsCost ?? 0,
+                              l.directLaborCost ?? 0,
+                              l.indirectOverheadCost ?? 0,
+                              l.totalBatchCost ?? 0,
+                              l.unitCost ?? 0,
+                            ])
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                      >
+                        تصدير Excel
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-right">
+                      <thead className="bg-slate-100 text-slate-700 font-bold">
+                        <tr>
+                          <th className="p-2.5">رقم التشغيل</th>
+                          <th className="p-2.5">المنتج</th>
+                          <th className="p-2.5">الكمية</th>
+                          <th className="p-2.5">خامات / مكونات</th>
+                          <th className="p-2.5">أجور + غير مباشرة</th>
+                          <th className="p-2.5">إجمالي التكلفة</th>
+                          <th className="p-2.5">تكلفة الوحدة</th>
+                          <th className="p-2.5">إجراءات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {dailyProductionReport.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="p-4 text-center text-slate-400">
+                              لا توجد عمليات إنتاج مسجلة في هذا التاريخ
+                            </td>
+                          </tr>
+                        ) : (
+                          dailyProductionReport.map((log) => (
+                            <tr key={log.id}>
+                              <td className="p-2.5 font-bold">{log.id}</td>
+                              <td className="p-2.5 font-semibold">{log.finishedName}</td>
+                              <td className="p-2.5 font-bold">{log.producedQty}</td>
+                              <td className="p-2.5">{Number(log.materialsCost || 0).toLocaleString()} ج.م</td>
+                              <td className="p-2.5">
+                                {Number(
+                                  Number(log.directLaborCost || 0) + Number(log.indirectOverheadCost || 0)
+                                ).toLocaleString()}{" "}
+                                ج.م
+                              </td>
+                              <td className="p-2.5 font-bold text-blue-700">
+                                {Number(log.totalBatchCost || 0).toLocaleString()} ج.م
+                              </td>
+                              <td className="p-2.5 font-extrabold text-emerald-700">
+                                {Number(log.unitCost || 0).toLocaleString()} ج.م
+                              </td>
+                              <td className="p-2.5 flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditProduction(log)}
+                                  className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold"
+                                >
+                                  تعديل
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDeleteConfirm({
+                                      kind: "production",
+                                      id: log.id,
+                                      label: `تشغيل الإنتاج رقم ${log.id}`,
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded-lg bg-red-50 text-red-700 font-bold"
+                                >
+                                  حذف
+                                </button>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === "treasury" && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {treasuriesList.map((tr) => (
+                    <div
+                      key={tr.id}
+                      onClick={() => setSelectedTreasuryId(tr.id)}
+                      className={`bg-white rounded-2xl border p-4 cursor-pointer transition ${
+                        selectedTreasuryId === tr.id
+                          ? "border-emerald-600 ring-2 ring-emerald-500/20"
+                          : "border-slate-200 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800">
+                          {TREASURY_KIND_LABELS[tr.kind] || "خزينة"}
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          أول المدة: {Number(tr.openingBalance || 0).toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="text-sm text-slate-800 font-extrabold mt-2">{tr.name}</div>
+                      <div className="text-2xl font-extrabold text-emerald-700 mt-1">
+                        {Number(tr.balance || 0).toLocaleString()} ج.م
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={handleAddTreasury}
+                  className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+                >
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">نوع الخزينة / الحساب</label>
+                    <select
+                      value={newTreasuryForm.kind}
+                      onChange={(e) => setNewTreasuryForm({ ...newTreasuryForm, kind: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                    >
+                      <option value="cash">خزينة نقدية</option>
+                      <option value="bank">حساب بنك</option>
+                      <option value="wallet">محفظة إلكترونية</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">اسم الخزينة / البنك / المحفظة</label>
+                    <input
+                      type="text"
+                      required
+                      value={newTreasuryForm.name}
+                      onChange={(e) => setNewTreasuryForm({ ...newTreasuryForm, name: e.target.value })}
+                      placeholder="مثال: البنك الأهلي / فودافون كاش"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">رصيد أول المدة</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={newTreasuryForm.openingBalance}
+                      onChange={(e) =>
+                        setNewTreasuryForm({ ...newTreasuryForm, openingBalance: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="py-2 px-4 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                  >
+                    + إضافة خزينة
+                  </button>
+                </form>
+
+                <form
+                  onSubmit={handleTreasuryTransfer}
+                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3"
+                >
+                  <h3 className="text-sm font-extrabold text-slate-900">التحويل بين الخزائن والبنوك والمحافظ</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">من خزينة (المحوِّل)</label>
+                      <select
+                        value={transferForm.fromId}
+                        onChange={(e) => setTransferForm({ ...transferForm, fromId: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                      >
+                        {treasuriesList.map((tr) => (
+                          <option key={tr.id} value={tr.id}>
+                            {TREASURY_KIND_LABELS[tr.kind]} — {tr.name} ({Number(tr.balance).toLocaleString()})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">إلى خزينة (المستلِم)</label>
+                      <select
+                        value={transferForm.toId}
+                        onChange={(e) => setTransferForm({ ...transferForm, toId: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                      >
+                        {treasuriesList.map((tr) => (
+                          <option key={tr.id} value={tr.id}>
+                            {TREASURY_KIND_LABELS[tr.kind]} — {tr.name} ({Number(tr.balance).toLocaleString()})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">المبلغ المحوّل (ج.م)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required
+                        value={transferForm.amount}
+                        onChange={(e) => setTransferForm({ ...transferForm, amount: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">تاريخ التحويل</label>
+                      <input
+                        type="date"
+                        value={transferForm.date}
+                        onChange={(e) => setTransferForm({ ...transferForm, date: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <button
+                        type="submit"
+                        className="w-full py-2 px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-extrabold"
+                      >
+                        تنفيذ التحويل
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={transferForm.notes}
+                    onChange={(e) => setTransferForm({ ...transferForm, notes: e.target.value })}
+                    placeholder="ملاحظات التحويل (اختياري)..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                  />
+                </form>
+
+                <form
+                  onSubmit={handleSaveVoucher}
+                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-extrabold text-slate-900">
+                      {editingVoucherId
+                        ? `تعديل السند رقم ${editingVoucherId}`
+                        : "تسجيل سند تحصيل عميل / سداد مورد / مصروف (بما فيه مصروفات توريد الألبان)"}
+                    </h2>
+                    {editingVoucherId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingVoucherId(null);
+                          setVoucherForm((prev) => ({ ...prev, amount: "", notes: "" }));
+                        }}
+                        className="px-3 py-1 rounded-xl bg-slate-100 text-xs font-bold"
+                      >
+                        إلغاء التعديل
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">نوع الحركة</label>
+                      <select
+                        value={voucherForm.type}
+                        onChange={(e) => {
+                          const nextType = e.target.value;
+                          const firstActiveAcc = accountsTree.find((a) => a.active !== false);
+                          const defaultParty =
+                            nextType === "receipt"
+                              ? activeCustomers[0]?.id || ""
+                              : nextType === "payment"
+                              ? activeSuppliers[0]?.id || ""
+                              : firstActiveAcc?.id || "";
+                          setVoucherForm({ ...voucherForm, type: nextType, partyId: defaultParty });
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                      >
+                        <option value="receipt">تحصيل من عميل</option>
+                        <option value="payment">سداد لمورد</option>
+                        <option value="expense">مصروف (توريد ألبان / صناعي / بيعي / إداري)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">الطرف / بند المصروف</label>
+                      <select
+                        value={voucherForm.partyId}
+                        onChange={(e) => setVoucherForm({ ...voucherForm, partyId: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                      >
+                        {voucherForm.type === "receipt" &&
+                          activeCustomers.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        {voucherForm.type === "payment" &&
+                          activeSuppliers.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        {voucherForm.type === "expense" &&
+                          accountsTree
+                            .filter((a) => a.active !== false)
+                            .map((a) => (
+                              <option key={a.id} value={a.id}>
+                                [{a.type}] {a.name}
+                              </option>
+                            ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">الخزينة / البنك</label>
+                      <select
+                        value={voucherForm.treasury}
+                        onChange={(e) => {
+                          setVoucherForm({ ...voucherForm, treasury: e.target.value });
+                          setSelectedTreasuryId(e.target.value);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                      >
+                        {treasuriesList.map((tr) => (
+                          <option key={tr.id} value={tr.id}>
+                            {TREASURY_KIND_LABELS[tr.kind]} — {tr.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">المبلغ (ج.م)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required
+                        value={voucherForm.amount}
+                        onChange={(e) => setVoucherForm({ ...voucherForm, amount: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">التاريخ</label>
+                      <input
+                        type="date"
+                        value={voucherForm.date}
+                        onChange={(e) => setVoucherForm({ ...voucherForm, date: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <input
+                      type="text"
+                      value={voucherForm.notes}
+                      onChange={(e) => setVoucherForm({ ...voucherForm, notes: e.target.value })}
+                      placeholder="بيان الحركة أو تفاصيل توريد الألبان / النقل / التبريد..."
+                      className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      className="px-6 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold"
+                    >
+                      {editingVoucherId ? "حفظ تعديل السند" : "حفظ السند"}
+                    </button>
+                  </div>
+                </form>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-slate-900">
+                        دليل بنود المصروفات ومصاريف توريد الألبان
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        إضافة بنود جديدة أو تعديل أو إيقاف البنود الحالية
+                      </p>
+                    </div>
+                    {editingExpenseAccountId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingExpenseAccountId(null);
+                          setNewExpenseAccountForm({ code: "", name: "", type: "مصاريف توريد ألبان" });
+                        }}
+                        className="px-3 py-1 rounded-xl bg-slate-100 text-xs font-bold"
+                      >
+                        إلغاء التعديل
+                      </button>
+                    )}
+                  </div>
+
+                  <form
+                    onSubmit={handleSaveExpenseAccount}
+                    className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end bg-slate-50 p-3.5 rounded-xl border border-slate-200"
+                  >
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">تصنيف البند</label>
+                      <select
+                        value={newExpenseAccountForm.type}
+                        onChange={(e) =>
+                          setNewExpenseAccountForm({ ...newExpenseAccountForm, type: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+                      >
+                        <option value="مصاريف توريد ألبان">مصاريف توريد ألبان</option>
+                        <option value="أجور مباشرة">أجور مباشرة</option>
+                        <option value="صناعية غير مباشرة">صناعية غير مباشرة</option>
+                        <option value="بيعية">بيعية</option>
+                        <option value="إدارية">إدارية</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">كود البند (اختياري)</label>
+                      <input
+                        type="text"
+                        disabled={Boolean(editingExpenseAccountId)}
+                        value={newExpenseAccountForm.code}
+                        onChange={(e) =>
+                          setNewExpenseAccountForm({ ...newExpenseAccountForm, code: e.target.value })
+                        }
+                        placeholder="مثال: 5430"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">اسم بند المصروف</label>
+                      <input
+                        type="text"
+                        required
+                        value={newExpenseAccountForm.name}
+                        onChange={(e) =>
+                          setNewExpenseAccountForm({ ...newExpenseAccountForm, name: e.target.value })
+                        }
+                        placeholder="مثال: تبريد وتجميع ألبان القرى"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="py-2 px-4 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                    >
+                      {editingExpenseAccountId ? "حفظ تعديل البند" : "+ إضافة بند مصروف"}
+                    </button>
+                  </form>
+
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-xs text-right">
+                      <thead className="bg-slate-50 text-slate-700 font-bold">
+                        <tr>
+                          <th className="p-2">الكود</th>
+                          <th className="p-2">اسم البند</th>
+                          <th className="p-2">التصنيف</th>
+                          <th className="p-2">الحالة</th>
+                          <th className="p-2">إجراءات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {accountsTree.map((acc) => {
+                          const isActive = acc.active !== false;
+                          return (
+                            <tr key={acc.id} className={!isActive ? "bg-slate-100/70 opacity-70" : ""}>
+                              <td className="p-2 font-mono">{acc.id}</td>
+                              <td className="p-2 font-bold">{acc.name}</td>
+                              <td className="p-2">{acc.type}</td>
+                              <td className="p-2">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    isActive
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : "bg-red-100 text-red-800"
+                                  }`}
+                                >
+                                  {isActive ? "نشط" : "موقوف"}
+                                </span>
+                              </td>
+                              <td className="p-2 flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingExpenseAccountId(acc.id);
+                                    setNewExpenseAccountForm({
+                                      code: acc.id,
+                                      name: acc.name,
+                                      type: acc.type,
+                                    });
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold"
+                                >
+                                  تعديل
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleExpenseAccountActive(acc.id)}
+                                  className="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold"
+                                >
+                                  {isActive ? "إيقاف" : "تفعيل"}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-slate-700">كشف حساب الخزينة:</span>
+                      <select
+                        value={selectedTreasuryId}
+                        onChange={(e) => setSelectedTreasuryId(e.target.value)}
+                        className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
+                      >
+                        {treasuriesList.map((tr) => (
+                          <option key={tr.id} value={tr.id}>
+                            {TREASURY_KIND_LABELS[tr.kind]} — {tr.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPrintModal({
+                            open: true,
+                            type: "treasury_statement",
+                            paperSize: "a4",
+                            data: treasuryStatement,
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                      >
+                        طباعة كشف الخزينة
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          exportToExcelCSV(
+                            `treasury-statement-${treasuryStatement.treasury?.id || "cash"}`,
+                            ["التاريخ", "البيان", "وارد / مقبوضات", "منصرف / مدفوعات", "الرصيد"],
+                            treasuryStatement.rows.map((r) => [
+                              r.date,
+                              r.description,
+                              r.inflow,
+                              r.outflow,
+                              r.balance,
+                            ])
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                      >
+                        تصدير Excel
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-xs text-right">
+                      <thead className="bg-slate-100 text-slate-700 font-bold">
+                        <tr>
+                          <th className="p-2.5">التاريخ</th>
+                          <th className="p-2.5">البيان</th>
+                          <th className="p-2.5">وارد</th>
+                          <th className="p-2.5">منصرف</th>
+                          <th className="p-2.5">الرصيد</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {treasuryStatement.rows.map((r, i) => (
+                          <tr key={`${r.id}-${i}`}>
+                            <td className="p-2.5">{r.date}</td>
+                            <td className="p-2.5 font-medium">{r.description}</td>
+                            <td className="p-2.5 font-bold text-emerald-700">
+                              {Number(r.inflow || 0).toLocaleString()}
+                            </td>
+                            <td className="p-2.5 font-bold text-red-600">
+                              {Number(r.outflow || 0).toLocaleString()}
+                            </td>
+                            <td className="p-2.5 font-extrabold">
+                              {Number(r.balance || 0).toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="pt-2">
+                    <h4 className="text-xs font-extrabold text-slate-800 mb-2">السندات المسجلة (تعديل / حذف)</h4>
+                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                      <table className="w-full text-xs text-right">
+                        <thead className="bg-slate-50 text-slate-700 font-bold">
+                          <tr>
+                            <th className="p-2">رقم السند</th>
+                            <th className="p-2">التاريخ</th>
+                            <th className="p-2">الطرف / البند</th>
+                            <th className="p-2">الخزينة</th>
+                            <th className="p-2">المبلغ</th>
+                            <th className="p-2">إجراءات</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {vouchers.map((v) => (
+                            <tr key={v.id}>
+                              <td className="p-2 font-bold">{v.id}</td>
+                              <td className="p-2">{v.date}</td>
+                              <td className="p-2">{v.partyName}</td>
+                              <td className="p-2">{formatTreasuryLabel(v.treasury)}</td>
+                              <td className="p-2 font-extrabold">{Number(v.amount || 0).toLocaleString()} ج.م</td>
+                              <td className="p-2 flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditVoucher(v)}
+                                  className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold"
+                                >
+                                  تعديل
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDeleteConfirm({
+                                      kind: "voucher",
+                                      id: v.id,
+                                      label: `السند رقم ${v.id}`,
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded-lg bg-red-50 text-red-700 font-bold"
+                                >
+                                  حذف
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === "accounts" && (
+              <div className="space-y-6">
+                <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAccountsViewMode("customers")}
+                      className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
+                        accountsViewMode === "customers"
+                          ? "bg-emerald-700 text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      العملاء وكشف حساب العميل ({customers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAccountsViewMode("suppliers")}
+                      className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
+                        accountsViewMode === "suppliers"
+                          ? "bg-blue-700 text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      الموردون وكشف حساب المورد ({suppliers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAccountsViewMode("joint")}
+                      className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
+                        accountsViewMode === "joint"
+                          ? "bg-slate-900 text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      الحساب المشترك والمقاصة ({jointAccounts.length})
+                    </button>
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={handleSaveParty}
+                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      {editingPartyId ? "تعديل بيانات الحساب" : "إضافة عميل / مورد / حساب مشترك (عميل ومورد)"}
+                    </h2>
+                    {editingPartyId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPartyId(null);
+                          setNewPartyForm({
+                            kind: "customer",
+                            isCustomer: true,
+                            isSupplier: false,
+                            name: "",
+                            category: "",
+                            phone: "",
+                            openingCustomerBalance: 0,
+                            openingSupplierBalance: 0,
+                          });
+                        }}
+                        className="px-3 py-1 rounded-xl bg-slate-100 text-xs font-bold"
+                      >
+                        إلغاء التعديل
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">صفة الحساب</label>
+                      <select
+                        disabled={Boolean(editingPartyId)}
+                        value={newPartyForm.kind}
+                        onChange={(e) => {
+                          const k = e.target.value;
+                          setNewPartyForm({
+                            ...newPartyForm,
+                            kind: k,
+                            isCustomer: k === "customer" || k === "joint",
+                            isSupplier: k === "supplier" || k === "joint",
+                          });
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold disabled:bg-slate-100"
+                      >
+                        <option value="customer">عميل فقط</option>
+                        <option value="supplier">مورد فقط</option>
+                        <option value="joint">مشترك (عميل + مورد)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">الاسم</label>
+                      <input
+                        type="text"
+                        required
+                        value={newPartyForm.name}
+                        onChange={(e) => setNewPartyForm({ ...newPartyForm, name: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">التصنيف / النوع</label>
+                      <input
+                        type="text"
+                        value={newPartyForm.category}
+                        onChange={(e) => setNewPartyForm({ ...newPartyForm, category: e.target.value })}
+                        placeholder="مثال: جملة / مزارع ألبان"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">رقم الهاتف</label>
+                      <input
+                        type="text"
+                        value={newPartyForm.phone}
+                        onChange={(e) => setNewPartyForm({ ...newPartyForm, phone: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+
+                    {(newPartyForm.kind === "customer" || newPartyForm.kind === "joint") && (
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">رصيد أول المدة (عميل)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={newPartyForm.openingCustomerBalance}
+                          onChange={(e) =>
+                            setNewPartyForm({ ...newPartyForm, openingCustomerBalance: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                        />
+                      </div>
+                    )}
+
+                    {(newPartyForm.kind === "supplier" || newPartyForm.kind === "joint") && (
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">رصيد أول المدة (مورد)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={newPartyForm.openingSupplierBalance}
+                          onChange={(e) =>
+                            setNewPartyForm({ ...newPartyForm, openingSupplierBalance: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <button
+                        type="submit"
+                        className="w-full py-2 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
+                      >
+                        {editingPartyId ? "حفظ التعديل" : "+ إضافة حساب"}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+
+                {accountsViewMode === "customers" && (
+                  <>
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <h3 className="text-sm font-extrabold text-slate-800">قائمة وأرصدة العملاء (الذمم المدينة)</h3>
+                          <select
+                            value={customerCategoryFilter}
+                            onChange={(e) => setCustomerCategoryFilter(e.target.value)}
+                            className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
+                          >
+                            <option value="ALL">كل أنواع العملاء</option>
+                            {customerCategories.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </select>
+                          <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={showArchivedParties}
+                              onChange={(e) => setShowArchivedParties(e.target.checked)}
+                            />
+                            <span>إظهار المؤرشفين</span>
+                          </label>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPrintModal({
+                                open: true,
+                                type: "balances_list",
+                                paperSize: "a4",
+                                data: {
+                                  title: `تقرير أرصدة العملاء (${
+                                    customerCategoryFilter === "ALL" ? "الكل" : customerCategoryFilter
+                                  })`,
+                                  rows: filteredCustomersForDisplay,
+                                },
+                              })
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                          >
+                            طباعة أرصدة العملاء
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              exportToExcelCSV(
+                                `customers-balances-${todayStr()}`,
+                                ["العميل", "النوع", "الهاتف", "الحالة", "رصيد أول المدة", "الرصيد الحالي"],
+                                filteredCustomersForDisplay.map((c) => [
+                                  c.name,
+                                  c.category || "غير مصنف",
+                                  c.phone || "",
+                                  c.archived ? "مؤرشف/موقوف" : "نشط",
+                                  c.openingBalance ?? 0,
+                                  c.balance ?? 0,
+                                ])
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                          >
+                            تصدير Excel
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table className="w-full text-xs text-right">
+                          <thead className="bg-slate-100 text-slate-700 font-bold">
+                            <tr>
+                              <th className="p-2.5">العميل</th>
+                              <th className="p-2.5">النوع</th>
+                              <th className="p-2.5">الهاتف</th>
+                              <th className="p-2.5">الحالة</th>
+                              <th className="p-2.5">رصيد العميل</th>
+                              <th className="p-2.5">إجراءات</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {filteredCustomersForDisplay.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} className="p-4 text-center text-slate-400">
+                                  لا يوجد عملاء مسجلون
+                                </td>
+                              </tr>
+                            ) : (
+                              filteredCustomersForDisplay.map((c) => (
+                                <tr key={c.id} className={c.archived ? "bg-slate-100/80 opacity-75" : ""}>
+                                  <td className="p-2.5 font-bold">
+                                    {c.name}{" "}
+                                    {c.isSupplier && (
+                                      <span className="mr-1 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px]">
+                                        مشترك
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="p-2.5">{c.category || "غير مصنف"}</td>
+                                  <td className="p-2.5">{c.phone || "—"}</td>
+                                  <td className="p-2.5">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        c.archived
+                                          ? "bg-amber-100 text-amber-800"
+                                          : "bg-emerald-100 text-emerald-800"
+                                      }`}
+                                    >
+                                      {c.archived ? "مؤرشف / موقوف" : "نشط"}
+                                    </span>
+                                  </td>
+                                  <td className="p-2.5 font-extrabold">{Number(c.balance || 0).toLocaleString()} ج.م</td>
+                                  <td className="p-2.5 flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setStatementCustomerId(c.id)}
+                                      className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold"
+                                    >
+                                      كشف الحساب
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartEditParty("customer", c)}
+                                      className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold"
+                                    >
+                                      تعديل
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleArchiveParty("customer", c.id)}
+                                      className="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold"
+                                    >
+                                      {c.archived ? "إلغاء الأرشفة" : "أرشفة"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteParty("customer", c)}
+                                      className="px-2 py-1 rounded-lg bg-red-50 text-red-700 font-bold"
+                                    >
+                                      حذف
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="text-xs font-extrabold text-slate-800">كشف حساب عميل مستقل:</span>
+                          <select
+                            value={statementCustomerId}
+                            onChange={(e) => setStatementCustomerId(e.target.value)}
+                            className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold min-w-[240px]"
+                          >
+                            {customers.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} {p.archived ? "(مؤرشف)" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPrintModal({
+                                open: true,
+                                type: "statement",
+                                paperSize: "a4",
+                                data: {
+                                  partyType: "customer",
+                                  party: customerStatementData.party,
+                                  rows: customerStatementData.rows,
+                                },
+                              })
+                            }
+                            className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
+                          >
+                            طباعة كشف العميل
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              exportToExcelCSV(
+                                `customer-statement-${customerStatementData.party?.name || "customer"}`,
+                                ["التاريخ", "البيان / تفاصيل الصنف", "وسيلة السداد", "مدين", "دائن", "الرصيد التراكمي"],
+                                customerStatementData.rows.map((r) => [
+                                  r.date,
+                                  r.description,
+                                  r.paymentChannel || "",
+                                  r.debit ?? "",
+                                  r.credit ?? "",
+                                  r.balance ?? "",
+                                ])
+                              )
+                            }
+                            className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                          >
+                            تصدير Excel
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table className="w-full text-xs text-right">
+                          <thead className="bg-slate-100 text-slate-700 font-bold">
+                            <tr>
+                              <th className="p-2.5">التاريخ</th>
+                              <th className="p-2.5">البيان (وتفاصيل الأصناف أسفل الفاتورة)</th>
+                              <th className="p-2.5">وسيلة السداد</th>
+                              <th className="p-2.5">مدين</th>
+                              <th className="p-2.5">دائن</th>
+                              <th className="p-2.5">الرصيد التراكمي</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {customerStatementData.rows.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} className="p-4 text-center text-slate-400">
+                                  لا توجد حركات مسجلة لهذا العميل
+                                </td>
+                              </tr>
+                            ) : (
+                              customerStatementData.rows.map((r, i) => {
+                                const isSubItem = r.rowType === "invoice_item";
+                                return (
+                                  <tr
+                                    key={`${r.id}-${i}`}
+                                    className={isSubItem ? "bg-slate-50/90 text-slate-600 text-[11px]" : ""}
+                                  >
+                                    <td className="p-2 whitespace-nowrap">{r.date}</td>
+                                    <td
+                                      className={`p-2 ${
+                                        isSubItem ? "pr-8 font-normal" : "font-bold text-slate-900"
+                                      }`}
+                                    >
+                                      {r.description}
+                                    </td>
+                                    <td className="p-2 font-semibold text-emerald-800">{r.paymentChannel}</td>
+                                    <td className="p-2 font-bold text-blue-700">
+                                      {r.debit !== null && r.debit !== undefined
+                                        ? Number(r.debit).toLocaleString()
+                                        : ""}
+                                    </td>
+                                    <td className="p-2 font-bold text-emerald-700">
+                                      {r.credit !== null && r.credit !== undefined
+                                        ? Number(r.credit).toLocaleString()
+                                        : ""}
+                                    </td>
+                                    <td className="p-2 font-extrabold text-slate-900">
+                                      {r.balance !== null && r.balance !== undefined
+                                        ? `${Number(r.balance).toLocaleString()} ج.م`
+                                        : ""}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {accountsViewMode === "suppliers" && (
+                  <>
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <h3 className="text-sm font-extrabold text-slate-800">قائمة وأرصدة الموردين (الذمم الدائنة)</h3>
+                          <select
+                            value={supplierCategoryFilter}
+                            onChange={(e) => setSupplierCategoryFilter(e.target.value)}
+                            className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
+                          >
+                            <option value="ALL">كل الموردين</option>
+                            {supplierCategories.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPrintModal({
+                                open: true,
+                                type: "balances_list",
+                                paperSize: "a4",
+                                data: {
+                                  title: `تقرير أرصدة الموردين (${
+                                    supplierCategoryFilter === "ALL" ? "الكل" : supplierCategoryFilter
+                                  })`,
+                                  rows: filteredSuppliersForDisplay,
+                                },
+                              })
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                          >
+                            طباعة أرصدة الموردين
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              exportToExcelCSV(
+                                `suppliers-balances-${todayStr()}`,
+                                ["المورد", "التصنيف", "الهاتف", "الحالة", "رصيد أول المدة", "الرصيد الحالي"],
+                                filteredSuppliersForDisplay.map((s) => [
+                                  s.name,
+                                  s.category || "عام",
+                                  s.phone || "",
+                                  s.archived ? "مؤرشف/موقوف" : "نشط",
+                                  s.openingBalance ?? 0,
+                                  s.balance ?? 0,
+                                ])
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                          >
+                            تصدير Excel
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table className="w-full text-xs text-right">
+                          <thead className="bg-slate-100 text-slate-700 font-bold">
+                            <tr>
+                              <th className="p-2.5">المورد</th>
+                              <th className="p-2.5">التصنيف</th>
+                              <th className="p-2.5">الهاتف</th>
+                              <th className="p-2.5">الحالة</th>
+                              <th className="p-2.5">رصيد المورد</th>
+                              <th className="p-2.5">إجراءات</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {filteredSuppliersForDisplay.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} className="p-4 text-center text-slate-400">
+                                  لا يوجد موردون مسجلون
+                                </td>
+                              </tr>
+                            ) : (
+                              filteredSuppliersForDisplay.map((s) => (
+                                <tr key={s.id} className={s.archived ? "bg-slate-100/80 opacity-75" : ""}>
+                                  <td className="p-2.5 font-bold">
+                                    {s.name}{" "}
+                                    {s.isCustomer && (
+                                      <span className="mr-1 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px]">
+                                        مشترك
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="p-2.5">{s.category || "عام"}</td>
+                                  <td className="p-2.5">{s.phone || "—"}</td>
+                                  <td className="p-2.5">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        s.archived
+                                          ? "bg-amber-100 text-amber-800"
+                                          : "bg-emerald-100 text-emerald-800"
+                                      }`}
+                                    >
+                                      {s.archived ? "مؤرشف / موقوف" : "نشط"}
+                                    </span>
+                                  </td>
+                                  <td className="p-2.5 font-extrabold">{Number(s.balance || 0).toLocaleString()} ج.م</td>
+                                  <td className="p-2.5 flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setStatementSupplierId(s.id)}
+                                      className="px-2 py-1 rounded-lg bg-blue-50 text-blue-800 font-bold"
+                                    >
+                                      كشف الحساب
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartEditParty("supplier", s)}
+                                      className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold"
+                                    >
+                                      تعديل
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleArchiveParty("supplier", s.id)}
+                                      className="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold"
+                                    >
+                                      {s.archived ? "إلغاء الأرشفة" : "أرشفة"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteParty("supplier", s)}
+                                      className="px-2 py-1 rounded-lg bg-red-50 text-red-700 font-bold"
+                                    >
+                                      حذف
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="text-xs font-extrabold text-slate-800">كشف حساب مورد مستقل:</span>
+                          <select
+                            value={statementSupplierId}
+                            onChange={(e) => setStatementSupplierId(e.target.value)}
+                            className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold min-w-[240px]"
+                          >
+                            {suppliers.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} {p.archived ? "(مؤرشف)" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPrintModal({
+                                open: true,
+                                type: "statement",
+                                paperSize: "a4",
+                                data: {
+                                  partyType: "supplier",
+                                  party: supplierStatementData.party,
+                                  rows: supplierStatementData.rows,
+                                },
+                              })
+                            }
+                            className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
+                          >
+                            طباعة كشف المورد
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              exportToExcelCSV(
+                                `supplier-statement-${supplierStatementData.party?.name || "supplier"}`,
+                                ["التاريخ", "البيان / تفاصيل الصنف", "وسيلة السداد", "مدين", "دائن", "الرصيد التراكمي"],
+                                supplierStatementData.rows.map((r) => [
+                                  r.date,
+                                  r.description,
+                                  r.paymentChannel || "",
+                                  r.debit ?? "",
+                                  r.credit ?? "",
+                                  r.balance ?? "",
+                                ])
+                              )
+                            }
+                            className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                          >
+                            تصدير Excel
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table className="w-full text-xs text-right">
+                          <thead className="bg-slate-100 text-slate-700 font-bold">
+                            <tr>
+                              <th className="p-2.5">التاريخ</th>
+                              <th className="p-2.5">البيان (وتفاصيل الأصناف أسفل الفاتورة)</th>
+                              <th className="p-2.5">وسيلة السداد</th>
+                              <th className="p-2.5">مدين</th>
+                              <th className="p-2.5">دائن</th>
+                              <th className="p-2.5">الرصيد التراكمي</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {supplierStatementData.rows.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} className="p-4 text-center text-slate-400">
+                                  لا توجد حركات مسجلة لهذا المورد
+                                </td>
+                              </tr>
+                            ) : (
+                              supplierStatementData.rows.map((r, i) => {
+                                const isSubItem = r.rowType === "invoice_item";
+                                return (
+                                  <tr
+                                    key={`${r.id}-${i}`}
+                                    className={isSubItem ? "bg-slate-50/90 text-slate-600 text-[11px]" : ""}
+                                  >
+                                    <td className="p-2 whitespace-nowrap">{r.date}</td>
+                                    <td
+                                      className={`p-2 ${
+                                        isSubItem ? "pr-8 font-normal" : "font-bold text-slate-900"
+                                      }`}
+                                    >
+                                      {r.description}
+                                    </td>
+                                    <td className="p-2 font-semibold text-emerald-800">{r.paymentChannel}</td>
+                                    <td className="p-2 font-bold text-blue-700">
+                                      {r.debit !== null && r.debit !== undefined
+                                        ? Number(r.debit).toLocaleString()
+                                        : ""}
+                                    </td>
+                                    <td className="p-2 font-bold text-emerald-700">
+                                      {r.credit !== null && r.credit !== undefined
+                                        ? Number(r.credit).toLocaleString()
+                                        : ""}
+                                    </td>
+                                    <td className="p-2 font-extrabold text-slate-900">
+                                      {r.balance !== null && r.balance !== undefined
+                                        ? `${Number(r.balance).toLocaleString()} ج.م`
+                                        : ""}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {accountsViewMode === "joint" && (
+                  <div className="space-y-6">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-slate-900">
+                          الحساب المشترك (عملاء وموردون في آنٍ واحد) — رصيد مستقل كعميل وكمورد
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          كل حساب مشترك يحتفظ برصيد ذمم مدينة (كعميل) ورصيد ذمم دائنة (كمورد) ويمكن إجراء مقاصة صريحة بينهما
+                        </p>
+                      </div>
+
+                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table className="w-full text-xs text-right">
+                          <thead className="bg-slate-100 text-slate-700 font-bold">
+                            <tr>
+                              <th className="p-2.5">الاسم</th>
+                              <th className="p-2.5">الهاتف</th>
+                              <th className="p-2.5">رصيده كعميل (مدين)</th>
+                              <th className="p-2.5">رصيده كمورد (دائن)</th>
+                              <th className="p-2.5">صافي المركز بعد المقاصة</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {jointAccounts.length === 0 ? (
+                              <tr>
+                                <td colSpan={5} className="p-4 text-center text-slate-400">
+                                  لا توجد حسابات مشتركة مسجلة بعد — اختر (مشترك: عميل + مورد) في النموذج أعلاه لإضافة حساب مشترك
+                                </td>
+                              </tr>
+                            ) : (
+                              jointAccounts.map((j) => {
+                                const custBal = Number(j.customerObj?.balance || 0);
+                                const suppBal = Number(j.supplierObj?.balance || 0);
+                                const netPos = Number((custBal - suppBal).toFixed(2));
+                                return (
+                                  <tr key={j.key}>
+                                    <td className="p-2.5 font-extrabold">{j.name}</td>
+                                    <td className="p-2.5">{j.phone || "—"}</td>
+                                    <td className="p-2.5 font-bold text-blue-700">{custBal.toLocaleString()} ج.م</td>
+                                    <td className="p-2.5 font-bold text-amber-800">{suppBal.toLocaleString()} ج.م</td>
+                                    <td className="p-2.5 font-extrabold text-emerald-700">
+                                      {netPos >= 0
+                                        ? `له علينا / مدين: ${netPos.toLocaleString()} ج.م`
+                                        : `لنا عليه / دائن: ${Math.abs(netPos).toLocaleString()} ج.م`}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <form
+                      onSubmit={handleExecuteNetting}
+                      className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4"
+                    >
+                      <h3 className="text-sm font-extrabold text-slate-900">
+                        إجراء تسوية / مقاصة بين رصيد العميل ورصيد المورد
+                      </h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">الحساب المشترك</label>
+                          <select
+                            value={nettingForm.partyId || jointAccounts[0]?.key || ""}
+                            onChange={(e) => setNettingForm({ ...nettingForm, partyId: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                          >
+                            {jointAccounts.map((j) => (
+                              <option key={j.key} value={j.key}>
+                                {j.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">اتجاه المقاصة</label>
+                          <select
+                            value={nettingForm.direction}
+                            onChange={(e) => setNettingForm({ ...nettingForm, direction: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                          >
+                            <option value="customer_reduces_supplier">
+                              تخفيض رصيد العميل ورصيد المورد معاً (مقاصة متبادلة)
+                            </option>
+                            <option value="supplier_to_customer_debit">
+                              ترحيل مقاصة لزيادة مديونية العميل مقابل المورد
+                            </option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">مبلغ المقاصة (ج.م)</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            required
+                            value={nettingForm.amount}
+                            onChange={(e) => setNettingForm({ ...nettingForm, amount: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">تاريخ المقاصة</label>
+                          <input
+                            type="date"
+                            value={nettingForm.date}
+                            onChange={(e) => setNettingForm({ ...nettingForm, date: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                          />
+                        </div>
+
+                        <div>
+                          <button
+                            type="submit"
+                            className="w-full py-2 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold"
+                          >
+                            تسجيل قيد المقاصة
+                          </button>
+                        </div>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={nettingForm.notes}
+                        onChange={(e) => setNettingForm({ ...nettingForm, notes: e.target.value })}
+                        placeholder="بيان أو مرجع اتفاق المقاصة..."
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+
+                      {nettingEntries.length > 0 && (
+                        <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                          <table className="w-full text-xs text-right">
+                            <thead className="bg-slate-50 text-slate-700 font-bold">
+                              <tr>
+                                <th className="p-2">رقم المقاصة</th>
+                                <th className="p-2">التاريخ</th>
+                                <th className="p-2">الحساب</th>
+                                <th className="p-2">الاتجاه</th>
+                                <th className="p-2">المبلغ</th>
+                                <th className="p-2">البيان</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {nettingEntries.map((n) => (
+                                <tr key={n.id}>
+                                  <td className="p-2 font-bold">{n.id}</td>
+                                  <td className="p-2">{n.date}</td>
+                                  <td className="p-2 font-bold">{n.partyName}</td>
+                                  <td className="p-2">{n.directionLabel}</td>
+                                  <td className="p-2 font-extrabold text-emerald-700">
+                                    {Number(n.amount || 0).toLocaleString()} ج.م
+                                  </td>
+                                  <td className="p-2">{n.notes || "—"}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </form>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === "balance_sheet" && (
+              <div className="space-y-6">
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div>
+                      <h2 className="text-base font-extrabold text-slate-900">
+                        قائمة المركز المالي (الميزانية العمومية)
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        مرتبطة تلقائياً بأرصدة الخزائن والمخازن (خامات + نصف مصنع + منتج نهائي) والعملاء والموردين وصافي التشغيل
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPrintModal({
+                            open: true,
+                            type: "balance_sheet",
+                            paperSize: "a4",
+                            data: {
+                              config: balanceSheetConfig,
+                              summary: balanceSheetSummary,
+                            },
+                          })
+                        }
+                        className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
+                      >
+                        طباعة قائمة المركز المالي
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          exportToExcelCSV(
+                            `balance-sheet-${balanceSheetConfig.asOfDate || todayStr()}`,
+                            ["البند المحاسبي", "القيمة (ج.م)"],
+                            [
+                              ["النقدية والبنوك والمحافظ", balanceSheetSummary.cashAndBankCurrent],
+                              ["ذمم العملاء المدينة", balanceSheetSummary.customersReceivables],
+                              ["أرصدة مدينة أخرى (شيكات / سلف)", balanceSheetSummary.otherReceivables],
+                              ["مخزون الخامات", balanceSheetSummary.rawOnlyVal],
+                              ["مخزون الإنتاج تحت التشغيل / نصف مصنع", balanceSheetSummary.semiValuation],
+                              ["مخزون المنتج النهائي", balanceSheetSummary.finishedOnlyVal],
+                              ["إجمالي الأصول المتداولة", balanceSheetSummary.totalCurrentAssets],
+                              ["صافي الأصول الثابتة (بعد الإهلاك)", balanceSheetSummary.netFixedAssets],
+                              ["إجمالي الأصول", balanceSheetSummary.totalAssets],
+                              ["ذمم الموردين الدائنة", balanceSheetSummary.suppliersPayables],
+                              ["قروض والتزامات مستحقة أخرى", balanceSheetSummary.loansAndAccrued],
+                              ["إجمالي الخصوم / الالتزامات", balanceSheetSummary.totalLiabilities],
+                              ["رأس المال المدفوع", balanceSheetSummary.paidInCapital],
+                              ["أرباح مرحلة", balanceSheetSummary.retainedEarnings],
+                              ["صافي نتيجة النشاط التشغيلي", balanceSheetSummary.operatingNetIncome],
+                              ["مسحوبات الملاك", -balanceSheetSummary.ownerDrawings],
+                              ["فروق تسوية / افتتاحية", balanceSheetSummary.balanceDifference],
+                              ["إجمالي الخصوم وحقوق الملكية", balanceSheetSummary.totalLiabilitiesAndEquity],
+                            ]
+                          )
+                        }
+                        className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                      >
+                        تصدير Excel
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200 text-xs">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">تاريخ الميزانية</label>
+                      <input
+                        type="date"
+                        value={balanceSheetConfig.asOfDate}
+                        onChange={(e) => {
+                          const nextCfg = { ...balanceSheetConfig, asOfDate: e.target.value };
+                          setBalanceSheetConfig(nextCfg);
+                          persistCloudState({ balanceSheetConfig: nextCfg });
+                        }}
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">صافي الأصول الثابتة (مباني/آلات)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={balanceSheetConfig.fixedAssetsCost}
+                        onChange={(e) => {
+                          const nextCfg = {
+                            ...balanceSheetConfig,
+                            fixedAssetsCost: Number(e.target.value || 0),
+                          };
+                          setBalanceSheetConfig(nextCfg);
+                          persistCloudState({ balanceSheetConfig: nextCfg });
+                        }}
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">مجمع الإهلاك</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={balanceSheetConfig.accumulatedDepreciation}
+                        onChange={(e) => {
+                          const nextCfg = {
+                            ...balanceSheetConfig,
+                            accumulatedDepreciation: Number(e.target.value || 0),
+                          };
+                          setBalanceSheetConfig(nextCfg);
+                          persistCloudState({ balanceSheetConfig: nextCfg });
+                        }}
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">رأس المال المدفوع</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={balanceSheetConfig.paidInCapital}
+                        onChange={(e) => {
+                          const nextCfg = {
+                            ...balanceSheetConfig,
+                            paidInCapital: Number(e.target.value || 0),
+                          };
+                          setBalanceSheetConfig(nextCfg);
+                          persistCloudState({ balanceSheetConfig: nextCfg });
+                        }}
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">أرباح مرحلة / التزامات أخرى</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={balanceSheetConfig.retainedEarnings}
+                        onChange={(e) => {
+                          const nextCfg = {
+                            ...balanceSheetConfig,
+                            retainedEarnings: Number(e.target.value || 0),
+                          };
+                          setBalanceSheetConfig(nextCfg);
+                          persistCloudState({ balanceSheetConfig: nextCfg });
+                        }}
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
+                    <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                      <div className="bg-emerald-700 text-white font-extrabold px-4 py-2.5">
+                        أولاً: الأصول (الموجودات)
+                      </div>
+                      <table className="w-full text-right">
+                        <tbody className="divide-y divide-slate-100">
+                          <tr>
+                            <td className="p-2.5 font-semibold">النقدية بالخزائن والبنوك والمحافظ</td>
+                            <td className="p-2.5 font-bold text-left">
+                              {balanceSheetSummary.cashAndBankCurrent.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="p-2.5 font-semibold">ذمم العملاء المدينة</td>
+                            <td className="p-2.5 font-bold text-left">
+                              {balanceSheetSummary.customersReceivables.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="p-2.5 font-semibold">مخزون الخامات</td>
+                            <td className="p-2.5 font-bold text-left">
+                              {balanceSheetSummary.rawOnlyVal.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="p-2.5 font-semibold">مخزون الإنتاج تحت التشغيل / نصف مصنع</td>
+                            <td className="p-2.5 font-bold text-left">
+                              {balanceSheetSummary.semiValuation.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="p-2.5 font-semibold">مخزون المنتج النهائي</td>
+                            <td className="p-2.5 font-bold text-left">
+                              {balanceSheetSummary.finishedOnlyVal.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr className="bg-slate-50 font-extrabold">
+                            <td className="p-2.5">إجمالي الأصول المتداولة</td>
+                            <td className="p-2.5 text-left text-emerald-800">
+                              {balanceSheetSummary.totalCurrentAssets.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="p-2.5 font-semibold">صافي الأصول الثابتة (بعد الإهلاك)</td>
+                            <td className="p-2.5 font-bold text-left">
+                              {balanceSheetSummary.netFixedAssets.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr className="bg-emerald-50 font-black text-sm">
+                            <td className="p-3">إجمالي الأصول</td>
+                            <td className="p-3 text-left text-emerald-900">
+                              {balanceSheetSummary.totalAssets.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                      <div className="bg-slate-900 text-white font-extrabold px-4 py-2.5">
+                        ثانياً: الخصوم وحقوق الملكية
+                      </div>
+                      <table className="w-full text-right">
+                        <tbody className="divide-y divide-slate-100">
+                          <tr>
+                            <td className="p-2.5 font-semibold">ذمم الموردين الدائنة</td>
+                            <td className="p-2.5 font-bold text-left">
+                              {balanceSheetSummary.suppliersPayables.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr className="bg-slate-50 font-extrabold">
+                            <td className="p-2.5">إجمالي الخصوم / الالتزامات</td>
+                            <td className="p-2.5 text-left text-amber-800">
+                              {balanceSheetSummary.totalLiabilities.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="p-2.5 font-semibold">رأس المال المدفوع</td>
+                            <td className="p-2.5 font-bold text-left">
+                              {balanceSheetSummary.paidInCapital.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="p-2.5 font-semibold">أرباح مرحلة</td>
+                            <td className="p-2.5 font-bold text-left">
+                              {balanceSheetSummary.retainedEarnings.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="p-2.5 font-semibold">صافي نتيجة النشاط التشغيلي</td>
+                            <td className="p-2.5 font-bold text-left">
+                              {balanceSheetSummary.operatingNetIncome.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="p-2.5 font-semibold">فروق تسوية / أرصدة افتتاحية</td>
+                            <td className="p-2.5 font-bold text-left">
+                              {balanceSheetSummary.balanceDifference.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                          <tr className="bg-slate-100 font-black text-sm">
+                            <td className="p-3">إجمالي الخصوم وحقوق الملكية</td>
+                            <td className="p-3 text-left text-slate-900">
+                              {balanceSheetSummary.totalLiabilitiesAndEquity.toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === "audit" && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAuditSubTab("logs")}
+                      className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
+                        auditSubTab === "logs"
+                          ? "bg-slate-900 text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      سجل الرقابة والحركات ({auditLogs.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAuditSubTab("deleted")}
+                      className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
+                        auditSubTab === "deleted"
+                          ? "bg-red-700 text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      سجل المحذوفات والاسترجاع ({deletedRecords.length})
+                    </button>
+                  </div>
+
+                  {auditSubTab === "logs" && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="date"
+                        value={auditFilterDate}
+                        onChange={(e) => setAuditFilterDate(e.target.value)}
+                        className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setAuditFilterDate("")}
+                        className="px-2.5 py-1.5 rounded-xl bg-slate-100 text-xs font-bold"
+                      >
+                        كل التواريخ
+                      </button>
+                      <select
+                        value={auditFilterUser}
+                        onChange={(e) => setAuditFilterUser(e.target.value)}
+                        className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
+                      >
+                        <option value="ALL">كل المستخدمين</option>
+                        {users.map((u) => (
+                          <option key={u.id} value={u.name}>
+                            {u.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {auditSubTab === "logs" ? (
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-xs text-right">
+                      <thead className="bg-slate-100 text-slate-700 font-bold">
+                        <tr>
+                          <th className="p-2.5">الوقت / التاريخ</th>
+                          <th className="p-2.5">المستخدم</th>
+                          <th className="p-2.5">نوع الحركة</th>
+                          <th className="p-2.5">التفاصيل</th>
+                          <th className="p-2.5">المبلغ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredAuditLogs.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="p-4 text-center text-slate-400">
+                              لا توجد حركات رقابية في الفلتر المحدد
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredAuditLogs.map((log) => (
+                            <tr key={log.id} className={log.flagged ? "bg-amber-50/70" : ""}>
+                              <td className="p-2.5 whitespace-nowrap">
+                                {log.date} {log.time}
+                              </td>
+                              <td className="p-2.5 font-bold">{log.userName}</td>
+                              <td className="p-2.5 font-semibold">{log.actionType}</td>
+                              <td className="p-2.5">{log.details}</td>
+                              <td className="p-2.5 font-bold">{Number(log.amount || 0).toLocaleString()} ج.م</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-xs text-right">
+                      <thead className="bg-red-50 text-red-900 font-bold">
+                        <tr>
+                          <th className="p-2.5">النوع</th>
+                          <th className="p-2.5">البيان</th>
+                          <th className="p-2.5">تاريخ الحذف</th>
+                          <th className="p-2.5">بواسطة</th>
+                          <th className="p-2.5">إجراء</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {deletedRecords.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="p-4 text-center text-slate-400">
+                              لا توجد سجلات محذوفة حالياً
+                            </td>
+                          </tr>
+                        ) : (
+                          deletedRecords.map((del) => (
+                            <tr key={del.delId}>
+                              <td className="p-2.5 font-bold">{del.kindLabel}</td>
+                              <td className="p-2.5 font-semibold">{del.summary}</td>
+                              <td className="p-2.5">{del.deletedAt}</td>
+                              <td className="p-2.5">{del.deletedBy}</td>
+                              <td className="p-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRestoreDeletedRecord(del)}
+                                  className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
+                                >
+                                  استرجاع السجل
+                                </button>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === "users" && (
+              <div className="space-y-6">
+                <form
+                  onSubmit={handleSaveUser}
+                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      {editingUserId ? "تعديل بيانات وصلاحيات وكلمة مرور الموظف" : "إضافة موظف جديد وتحديد صلاحياته"}
+                    </h2>
+                    {editingUserId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingUserId(null);
+                          setUserForm({
+                            name: "",
+                            username: "",
+                            password: "",
+                            role: "مندوب مبيعات",
+                            active: true,
+                            permissions: ["dashboard", "sales", "accounts"],
+                          });
+                        }}
+                        className="px-3 py-1 rounded-xl bg-slate-100 text-xs font-bold"
+                      >
+                        إلغاء التعديل
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">اسم الموظف</label>
+                      <input
+                        type="text"
+                        required
+                        value={userForm.name}
+                        onChange={(e) => setUserForm({ ...userForm, name: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">اسم المستخدم</label>
+                      <input
+                        type="text"
+                        required
+                        value={userForm.username}
+                        onChange={(e) => setUserForm({ ...userForm, username: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">كلمة المرور</label>
+                      <input
+                        type="text"
+                        required
+                        value={userForm.password}
+                        onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">المسمى / الدور</label>
+                      <input
+                        type="text"
+                        value={userForm.role}
+                        onChange={(e) => setUserForm({ ...userForm, role: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <button
+                        type="submit"
+                        className="w-full py-2 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
+                      >
+                        {editingUserId ? "حفظ تعديل الموظف" : "+ إضافة موظف"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-1">
+                    <span className="block text-xs font-bold text-slate-700 mb-2">صلاحيات الشاشات:</span>
+                    <div className="flex flex-wrap gap-2">
+                      {NAV_ITEMS.map((nav) => {
+                        const checked = userForm.permissions.includes(nav.id);
+                        return (
+                          <label
+                            key={nav.id}
+                            className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer flex items-center gap-1.5 ${
+                              checked
+                                ? "bg-emerald-50 border-emerald-500 text-emerald-900"
+                                : "bg-slate-50 border-slate-200 text-slate-600"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setUserForm((prev) => ({
+                                  ...prev,
+                                  permissions: prev.permissions.includes(nav.id)
+                                    ? prev.permissions.filter((p) => p !== nav.id)
+                                    : [...prev.permissions, nav.id],
+                                }));
+                              }}
+                            />
+                            <span>{nav.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </form>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm overflow-x-auto">
+                  <table className="w-full text-xs text-right">
+                    <thead className="bg-slate-100 text-slate-700 font-bold">
+                      <tr>
+                        <th className="p-2.5">الاسم</th>
+                        <th className="p-2.5">اسم المستخدم</th>
+                        <th className="p-2.5">كلمة المرور</th>
+                        <th className="p-2.5">الدور</th>
+                        <th className="p-2.5">الحالة</th>
+                        <th className="p-2.5">الصلاحيات</th>
+                        <th className="p-2.5">إجراءات</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {users.map((u) => (
+                        <tr key={u.id} className={!u.active ? "bg-slate-100/70 opacity-75" : ""}>
+                          <td className="p-2.5 font-bold">{u.name}</td>
+                          <td className="p-2.5 font-mono">{u.username}</td>
+                          <td className="p-2.5 font-mono text-slate-700">{u.password}</td>
+                          <td className="p-2.5">{u.role}</td>
+                          <td className="p-2.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                u.active
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-red-100 text-red-800"
+                              }`}
+                            >
+                              {u.active ? "مفعل" : "موقوف"}
+                            </span>
+                          </td>
+                          <td className="p-2.5">
+                            <div className="flex flex-wrap gap-1.5">
+                              {NAV_ITEMS.map((nav) => {
+                                const has = u.permissions?.includes(nav.id);
+                                return (
+                                  <button
+                                    key={nav.id}
+                                    type="button"
+                                    onClick={() => toggleUserPermission(u.id, nav.id)}
+                                    className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border ${
+                                      has
+                                        ? "bg-emerald-600 text-white border-emerald-600"
+                                        : "bg-slate-100 text-slate-500 border-slate-200"
+                                    }`}
+                                  >
+                                    {nav.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </td>
+                          <td className="p-2.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditUser(u)}
+                                className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold"
+                              >
+                                تعديل
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleUserActive(u.id)}
+                                className="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold"
+                              >
+                                {u.active ? "إيقاف" : "تفعيل"}
+                              </button>
+                              {u.id !== "u-gm" && u.id !== currentUser?.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteUser(u.id)}
+                                  className="px-2 py-1 rounded-lg bg-red-50 text-red-700 font-bold"
+                                >
+                                  حذف
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             )}
           </main>
         </div>
+
+        {itemEditModal.open && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 no-print">
+            <form
+              onSubmit={handleSaveItemEditAndAdjustment}
+              className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  تعديل بيانات الصنف وتسوية الرصيد والتكلفة
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setItemEditModal((prev) => ({ ...prev, open: false }))}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-800"
+                >
+                  إغلاق
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">اسم الصنف</label>
+                  <input
+                    type="text"
+                    required
+                    value={itemEditModal.name}
+                    onChange={(e) => setItemEditModal({ ...itemEditModal, name: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">الوحدة</label>
+                  <input
+                    type="text"
+                    required
+                    value={itemEditModal.unit}
+                    onChange={(e) => setItemEditModal({ ...itemEditModal, unit: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">تصنيف الصنف</label>
+                  <select
+                    value={itemEditModal.itemType}
+                    onChange={(e) => {
+                      const t = e.target.value;
+                      setItemEditModal({
+                        ...itemEditModal,
+                        itemType: t,
+                        warehouse: getDefaultWarehouseForType(t),
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-semibold"
+                  >
+                    <option value="raw">خامة</option>
+                    <option value="semi_finished">نصف مصنع</option>
+                    <option value="finished">منتج نهائي</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">المخزن</label>
+                  <select
+                    value={itemEditModal.warehouse}
+                    onChange={(e) => setItemEditModal({ ...itemEditModal, warehouse: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-semibold"
+                  >
+                    <option value="raw_store">مخزن الخامات</option>
+                    <option value="semi_store">مخزن الإنتاج / النصف مصنع</option>
+                    <option value="finished_store">مخزن التام</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">الرصيد الفعلي بعد الجرد / التسوية</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    value={itemEditModal.actualStock}
+                    onChange={(e) => setItemEditModal({ ...itemEditModal, actualStock: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">تكلفة الوحدة (ج.م)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    value={itemEditModal.unitCost}
+                    onChange={(e) => setItemEditModal({ ...itemEditModal, unitCost: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">الحد الأدنى للتنبيه</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={itemEditModal.minStock}
+                    onChange={(e) => setItemEditModal({ ...itemEditModal, minStock: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">سبب التسوية / الملاحظات</label>
+                  <input
+                    type="text"
+                    value={itemEditModal.reason}
+                    onChange={(e) => setItemEditModal({ ...itemEditModal, reason: e.target.value })}
+                    placeholder="جرد فعلي، تلف، هالك، تسوية..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setItemEditModal((prev) => ({ ...prev, open: false }))}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold"
+                >
+                  حفظ التعديل وتسجيل التسوية
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {deleteConfirm && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 no-print">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 text-center">
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-red-100 text-red-700 flex items-center justify-center">
+                <Icon name="Trash2" className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-extrabold text-slate-900">تأكيد حذف {deleteConfirm.label}</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                سيتم عكس أثر العملية على المخازن والخزينة والحسابات ونقل السجل إلى سجل المحذوفات مع إمكانية استرجاعه لاحقاً.
+              </p>
+              <div className="flex items-center justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirm(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+                >
+                  تراجع
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDeleteOperation}
+                  className="px-5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold"
+                >
+                  تأكيد الحذف
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {printModal.open && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-white rounded-2xl max-w-3xl w-full p-5 shadow-2xl space-y-4 my-auto">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 no-print">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-700">مقاس الطباعة:</span>
+                  <button
+                    type="button"
+                    onClick={() => setPrintModal({ ...printModal, paperSize: "a4" })}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                      printModal.paperSize === "a4"
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    A4 قياسي
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintModal({ ...printModal, paperSize: "thermal80" })}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                      printModal.paperSize === "thermal80"
+                        ? "bg-emerald-700 text-white"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    حراري 80mm
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-4 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Icon name="Printer" className="w-4 h-4" />
+                    <span>طباعة الآن</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintModal({ ...printModal, open: false })}
+                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+                  >
+                    إغلاق
+                  </button>
+                </div>
+              </div>
+
+              <div
+                id="print-area"
+                className={`bg-white text-black mx-auto ${
+                  printModal.paperSize === "thermal80"
+                    ? "max-w-[300px] text-[11px] p-2 border border-black"
+                    : "w-full text-xs p-4"
+                }`}
+              >
+                <div className="text-center border-b-2 border-black pb-2 mb-3">
+                  <div className="text-base font-black">{FACTORY_INFO.name}</div>
+                  <div className="text-[11px]">{FACTORY_INFO.address}</div>
+                  <div className="text-[11px]">
+                    مبيعات: {FACTORY_INFO.salesPhone} | توريد: {FACTORY_INFO.supplyPhone}
+                  </div>
+                </div>
+
+                {printModal.type === "invoice" && printModal.data && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap justify-between gap-2 font-bold">
+                      <span>
+                        {printModal.data.kind === "sale"
+                          ? "فاتورة مبيعات"
+                          : printModal.data.kind === "sale_return"
+                          ? "فاتورة مرتجع مبيعات"
+                          : printModal.data.kind === "purchase"
+                          ? "فاتورة توريد خامات"
+                          : "فاتورة مرتجع توريد"}{" "}
+                        رقم: {printModal.data.id}
+                      </span>
+                      <span>
+                        التاريخ: {printModal.data.date} {printModal.data.time || ""}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span>
+                        {printModal.data.partyType === "customer" ? "العميل" : "المورد"}:{" "}
+                        <strong>{printModal.data.partyName}</strong>
+                      </span>
+                      <span>السداد: {formatTreasuryLabel(printModal.data.paymentMethod)}</span>
+                    </div>
+                    {printModal.data.driverName && (
+                      <div>
+                        السائق: <strong>{printModal.data.driverName}</strong>
+                      </div>
+                    )}
+
+                    <table className="w-full border-collapse border border-black text-right mt-2">
+                      <thead>
+                        <tr className="bg-slate-200">
+                          <th className="border border-black p-1.5">الصنف</th>
+                          <th className="border border-black p-1.5">الكمية</th>
+                          <th className="border border-black p-1.5">السعر</th>
+                          <th className="border border-black p-1.5">الإجمالي</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(printModal.data.items || []).map((it, idx) => (
+                          <tr key={idx}>
+                            <td className="border border-black p-1.5">{it.name}</td>
+                            <td className="border border-black p-1.5">
+                              {it.qty} {it.unit || ""}
+                            </td>
+                            <td className="border border-black p-1.5">{Number(it.price).toLocaleString()}</td>
+                            <td className="border border-black p-1.5 font-bold">
+                              {Number(it.total).toLocaleString()}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+
+                    <div className="border border-black p-2.5 space-y-1 font-bold">
+                      <div className="flex justify-between">
+                        <span>الرصيد السابق:</span>
+                        <span>{Number(printModal.data.previousBalance || 0).toLocaleString()} ج.م</span>
+                      </div>
+                      <div className="flex justify-between text-sm">
+                        <span>إجمالي الفاتورة:</span>
+                        <span>{Number(printModal.data.total || 0).toLocaleString()} ج.م</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>المدفوع / المحصل:</span>
+                        <span>{Number(printModal.data.paidAmount || 0).toLocaleString()} ج.م</span>
+                      </div>
+                      <div className="flex justify-between border-t border-black pt-1 text-sm">
+                        <span>الرصيد الجديد:</span>
+                        <span>{Number(printModal.data.newBalance || 0).toLocaleString()} ج.م</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {printModal.type === "statement" && printModal.data && (
+                  <div className="space-y-3">
+                    <div className="flex justify-between font-bold">
+                      <span>
+                        كشف حساب {printModal.data.partyType === "customer" ? "العميل" : "المورد"}:{" "}
+                        {printModal.data.party?.name}
+                      </span>
+                      <span>الرصيد الحالي: {Number(printModal.data.party?.balance || 0).toLocaleString()} ج.م</span>
+                    </div>
+                    <table className="w-full border-collapse border border-black text-right">
+                      <thead>
+                        <tr className="bg-slate-200">
+                          <th className="border border-black p-1.5">التاريخ</th>
+                          <th className="border border-black p-1.5">البيان</th>
+                          <th className="border border-black p-1.5">وسيلة السداد</th>
+                          <th className="border border-black p-1.5">مدين</th>
+                          <th className="border border-black p-1.5">دائن</th>
+                          <th className="border border-black p-1.5">الرصيد</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(printModal.data.rows || []).map((r, idx) => (
+                          <tr key={idx}>
+                            <td className="border border-black p-1.5">{r.date}</td>
+                            <td className="border border-black p-1.5">{r.description}</td>
+                            <td className="border border-black p-1.5">{r.paymentChannel || ""}</td>
+                            <td className="border border-black p-1.5">
+                              {r.debit !== null && r.debit !== undefined
+                                ? Number(r.debit).toLocaleString()
+                                : ""}
+                            </td>
+                            <td className="border border-black p-1.5">
+                              {r.credit !== null && r.credit !== undefined
+                                ? Number(r.credit).toLocaleString()
+                                : ""}
+                            </td>
+                            <td className="border border-black p-1.5 font-bold">
+                              {r.balance !== null && r.balance !== undefined
+                                ? Number(r.balance).toLocaleString()
+                                : ""}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {printModal.type === "balances_list" && printModal.data && (
+                  <div className="space-y-3">
+                    <div className="font-black text-sm">{printModal.data.title}</div>
+                    <table className="w-full border-collapse border border-black text-right">
+                      <thead>
+                        <tr className="bg-slate-200">
+                          <th className="border border-black p-1.5">الاسم</th>
+                          <th className="border border-black p-1.5">التصنيف</th>
+                          <th className="border border-black p-1.5">الهاتف</th>
+                          <th className="border border-black p-1.5">الرصيد الحالي</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(printModal.data.rows || []).map((p, idx) => (
+                          <tr key={idx}>
+                            <td className="border border-black p-1.5 font-bold">{p.name}</td>
+                            <td className="border border-black p-1.5">{p.category || "—"}</td>
+                            <td className="border border-black p-1.5">{p.phone || "—"}</td>
+                            <td className="border border-black p-1.5 font-bold">
+                              {Number(p.balance || 0).toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {printModal.type === "inventory_balances" && printModal.data && (
+                  <div className="space-y-3">
+                    <div className="flex justify-between font-bold">
+                      <span>تقرير أرصدة وتقييم الأصناف</span>
+                      <span>إجمالي القيمة: {Number(printModal.data.totalValue || 0).toLocaleString()} ج.م</span>
+                    </div>
+                    <table className="w-full border-collapse border border-black text-right">
+                      <thead>
+                        <tr className="bg-slate-200">
+                          <th className="border border-black p-1.5">الصنف</th>
+                          <th className="border border-black p-1.5">التصنيف</th>
+                          <th className="border border-black p-1.5">المخزن</th>
+                          <th className="border border-black p-1.5">الرصيد</th>
+                          <th className="border border-black p-1.5">التكلفة</th>
+                          <th className="border border-black p-1.5">القيمة</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(printModal.data.rows || []).map((p, idx) => {
+                          const c = Number(p.unitCost ?? p.price ?? 0);
+                          const q = Number(p.stock || 0);
+                          return (
+                            <tr key={idx}>
+                              <td className="border border-black p-1.5 font-bold">{p.name}</td>
+                              <td className="border border-black p-1.5">{ITEM_TYPE_LABELS[p.itemType] || ""}</td>
+                              <td className="border border-black p-1.5">{WAREHOUSE_LABELS[p.warehouse] || ""}</td>
+                              <td className="border border-black p-1.5">
+                                {q} {p.unit}
+                              </td>
+                              <td className="border border-black p-1.5">{c.toLocaleString()}</td>
+                              <td className="border border-black p-1.5 font-bold">
+                                {(q * c).toLocaleString()} ج.م
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {printModal.type === "treasury_statement" && printModal.data && (
+                  <div className="space-y-3">
+                    <div className="flex justify-between font-bold">
+                      <span>كشف حركة الخزينة: {printModal.data.treasury?.name}</span>
+                      <span>الرصيد الحالي: {Number(printModal.data.treasury?.balance || 0).toLocaleString()} ج.م</span>
+                    </div>
+                    <table className="w-full border-collapse border border-black text-right">
+                      <thead>
+                        <tr className="bg-slate-200">
+                          <th className="border border-black p-1.5">التاريخ</th>
+                          <th className="border border-black p-1.5">البيان</th>
+                          <th className="border border-black p-1.5">وارد</th>
+                          <th className="border border-black p-1.5">منصرف</th>
+                          <th className="border border-black p-1.5">الرصيد</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(printModal.data.rows || []).map((r, idx) => (
+                          <tr key={idx}>
+                            <td className="border border-black p-1.5">{r.date}</td>
+                            <td className="border border-black p-1.5">{r.description}</td>
+                            <td className="border border-black p-1.5">{Number(r.inflow || 0).toLocaleString()}</td>
+                            <td className="border border-black p-1.5">{Number(r.outflow || 0).toLocaleString()}</td>
+                            <td className="border border-black p-1.5 font-bold">
+                              {Number(r.balance || 0).toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {printModal.type === "daily_production" && printModal.data && (
+                  <div className="space-y-3">
+                    <div className="font-bold">تقرير الإنتاج والتكلفة بتاريخ: {printModal.data.date}</div>
+                    <table className="w-full border-collapse border border-black text-right">
+                      <thead>
+                        <tr className="bg-slate-200">
+                          <th className="border border-black p-1.5">رقم التشغيل</th>
+                          <th className="border border-black p-1.5">المنتج</th>
+                          <th className="border border-black p-1.5">الكمية</th>
+                          <th className="border border-black p-1.5">إجمالي التكلفة</th>
+                          <th className="border border-black p-1.5">تكلفة الوحدة</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(printModal.data.logs || []).map((l, idx) => (
+                          <tr key={idx}>
+                            <td className="border border-black p-1.5">{l.id}</td>
+                            <td className="border border-black p-1.5 font-bold">{l.finishedName}</td>
+                            <td className="border border-black p-1.5">{l.producedQty}</td>
+                            <td className="border border-black p-1.5">
+                              {Number(l.totalBatchCost || 0).toLocaleString()} ج.م
+                            </td>
+                            <td className="border border-black p-1.5 font-bold">
+                              {Number(l.unitCost || 0).toLocaleString()} ج.م
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {printModal.type === "balance_sheet" && printModal.data && (
+                  <div className="space-y-3">
+                    <div className="font-black text-sm text-center">
+                      قائمة المركز المالي كما في {printModal.data.config?.asOfDate || todayStr()}
+                    </div>
+                    <table className="w-full border-collapse border border-black text-right">
+                      <tbody>
+                        <tr>
+                          <td className="border border-black p-1.5 font-bold">النقدية بالخزائن والبنوك</td>
+                          <td className="border border-black p-1.5">
+                            {Number(printModal.data.summary?.cashAndBankCurrent || 0).toLocaleString()} ج.م
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="border border-black p-1.5 font-bold">ذمم العملاء المدينة</td>
+                          <td className="border border-black p-1.5">
+                            {Number(printModal.data.summary?.customersReceivables || 0).toLocaleString()} ج.م
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="border border-black p-1.5 font-bold">إجمالي قيمة المخزون</td>
+                          <td className="border border-black p-1.5">
+                            {Number(printModal.data.summary?.totalInventoryValuation || 0).toLocaleString()} ج.م
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="border border-black p-1.5 font-bold">صافي الأصول الثابتة</td>
+                          <td className="border border-black p-1.5">
+                            {Number(printModal.data.summary?.netFixedAssets || 0).toLocaleString()} ج.م
+                          </td>
+                        </tr>
+                        <tr className="bg-slate-200 font-black">
+                          <td className="border border-black p-1.5">إجمالي الأصول</td>
+                          <td className="border border-black p-1.5">
+                            {Number(printModal.data.summary?.totalAssets || 0).toLocaleString()} ج.م
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="border border-black p-1.5 font-bold">ذمم الموردين الدائنة</td>
+                          <td className="border border-black p-1.5">
+                            {Number(printModal.data.summary?.suppliersPayables || 0).toLocaleString()} ج.م
+                          </td>
+                        </tr>
+                        <tr className="bg-slate-200 font-black">
+                          <td className="border border-black p-1.5">إجمالي الخصوم وحقوق الملكية</td>
+                          <td className="border border-black p-1.5">
+                            {Number(printModal.data.summary?.totalLiabilitiesAndEquity || 0).toLocaleString()} ج.م
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {printModal.type !== "invoice" && (
+                  <div className="mt-4 pt-2 border-t border-black text-center text-[10px]">
+                    {FACTORY_INFO.copyright}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         <footer className="bg-white border-t border-slate-200 py-3 px-4 text-center text-xs text-slate-600 font-semibold no-print">
           {FACTORY_INFO.copyright}
