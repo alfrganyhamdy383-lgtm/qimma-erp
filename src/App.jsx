@@ -10,6 +10,8 @@ const FACTORY_INFO = {
   salesPhone: "01050585001",
   supplyPhone: "01050585003",
   address: "شوغي _ سيدي سالم _ كفرالشيخ _ مصر",
+  commercialReg: "30930",
+  taxCard: "142/5/00942/131/20/02",
   generalManager: "حمدي الفرجاني",
   financialManager: "محمود فوزي سالم",
   copyright: "جميع الحقوق محفوظة للمهندس محمود فوزي سالم 01007895652",
@@ -3335,11 +3337,33 @@ const App = () => {
             }
             html, body {
               height: auto !important;
+              min-height: 0 !important;
+              margin: 0 !important;
+              padding: 0 !important;
+              overflow: visible !important;
+              background: #ffffff !important;
+            }
+            .no-print {
+              display: none !important;
+            }
+            .print-modal-wrapper {
+              position: static !important;
+              display: block !important;
+              inset: auto !important;
+              background: transparent !important;
+              padding: 0 !important;
+              margin: 0 !important;
               overflow: visible !important;
             }
-            body * {
-              visibility: hidden !important;
-              color: #000000 !important;
+            .print-modal-card {
+              box-shadow: none !important;
+              border: none !important;
+              border-radius: 0 !important;
+              max-width: 100% !important;
+              width: 100% !important;
+              padding: 0 !important;
+              margin: 0 !important;
+              background: #ffffff !important;
             }
             #print-area, #print-area * {
               visibility: visible !important;
@@ -3349,19 +3373,14 @@ const App = () => {
               print-color-adjust: exact !important;
             }
             #print-area {
-              position: fixed !important;
-              top: 0 !important;
-              left: 0 !important;
-              right: 0 !important;
+              position: static !important;
               width: 100% !important;
-              max-height: 98vh !important;
-              overflow: hidden !important;
               page-break-inside: avoid !important;
               break-inside: avoid !important;
               page-break-after: avoid !important;
               break-after: avoid !important;
               background: #ffffff !important;
-              margin: 0 !important;
+              margin: 0 auto !important;
               padding: 6px !important;
               box-shadow: none !important;
               border: none !important;
@@ -3425,7 +3444,7 @@ const App = () => {
           </div>
         </header>
 
-        <div className="flex-1 max-w-[1440px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 p-4 lg:p-6">
+        <div className="flex-1 max-w-[1440px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 p-4 lg:p-6 no-print">
           <aside className="lg:col-span-3 xl:col-span-2 bg-white rounded-2xl border border-slate-200 p-3 h-fit shadow-sm no-print">
             <nav className="space-y-1">
               {allowedNavItems.map((item) => {
@@ -7205,8 +7224,8 @@ const App = () => {
         )}
 
         {printModal.open && (
-          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-            <div className="bg-white rounded-2xl max-w-3xl w-full p-5 shadow-2xl space-y-4 my-auto">
+          <div className="print-modal-wrapper fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+            <div className="print-modal-card bg-white rounded-2xl max-w-3xl w-full p-5 shadow-2xl space-y-4 my-auto">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 no-print">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-slate-700">مقاس الطباعة:</span>
@@ -7267,23 +7286,29 @@ const App = () => {
                   <div className="text-[11px]">
                     مبيعات: {FACTORY_INFO.salesPhone} | توريد: {FACTORY_INFO.supplyPhone}
                   </div>
+                  <div className="text-[11px] font-bold mt-0.5">
+                    س.ت: {FACTORY_INFO.commercialReg} | ب.ض: {FACTORY_INFO.taxCard}
+                  </div>
                 </div>
 
                 {printModal.type === "invoice" && printModal.data && (
                   <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black pb-1.5">
-                      <span className="px-2.5 py-0.5 border-2 border-black rounded text-sm font-black">
-                        {printModal.data.kind === "sale"
-                          ? "فاتورة مبيعات"
-                          : printModal.data.kind === "sale_return"
-                          ? "مرتجع مبيعات"
-                          : printModal.data.kind === "purchase"
-                          ? "فاتورة مشتريات"
-                          : "مرتجع مشتريات"}
-                      </span>
-                      <span className="text-xs font-extrabold">
-                        رقم: {printModal.data.id} | التاريخ: {printModal.data.date}
-                      </span>
+                    <div className="border-b border-black pb-1.5 space-y-1.5">
+                      <div className="text-center">
+                        <span className="inline-block px-4 py-0.5 border-2 border-black rounded text-sm font-black">
+                          {printModal.data.kind === "sale"
+                            ? "فاتورة مبيعات"
+                            : printModal.data.kind === "sale_return"
+                            ? "مرتجع مبيعات"
+                            : printModal.data.kind === "purchase"
+                            ? "فاتورة مشتريات"
+                            : "مرتجع مشتريات"}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold">
+                        <span>رقم: {printModal.data.id}</span>
+                        <span>التاريخ: {printModal.data.date}</span>
+                      </div>
                     </div>
                     <div className="flex flex-wrap justify-between gap-2 text-[11.5px]">
                       <span>
