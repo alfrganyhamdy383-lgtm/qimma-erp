@@ -3329,6 +3329,14 @@ const App = () => {
       <div dir="rtl" className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
         <style>{`
           @media print {
+            @page {
+              size: auto;
+              margin: 5mm;
+            }
+            html, body {
+              height: auto !important;
+              overflow: visible !important;
+            }
             body * {
               visibility: hidden !important;
               color: #000000 !important;
@@ -3342,11 +3350,19 @@ const App = () => {
             }
             #print-area {
               position: fixed !important;
-              inset: 0 !important;
+              top: 0 !important;
+              left: 0 !important;
+              right: 0 !important;
               width: 100% !important;
+              max-height: 98vh !important;
+              overflow: hidden !important;
+              page-break-inside: avoid !important;
+              break-inside: avoid !important;
+              page-break-after: avoid !important;
+              break-after: avoid !important;
               background: #ffffff !important;
               margin: 0 !important;
-              padding: 8px !important;
+              padding: 6px !important;
               box-shadow: none !important;
               border: none !important;
             }
@@ -7254,23 +7270,22 @@ const App = () => {
                 </div>
 
                 {printModal.type === "invoice" && printModal.data && (
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap justify-between gap-2 font-bold">
-                      <span>
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black pb-1.5">
+                      <span className="px-2.5 py-0.5 border-2 border-black rounded text-sm font-black">
                         {printModal.data.kind === "sale"
                           ? "فاتورة مبيعات"
                           : printModal.data.kind === "sale_return"
-                          ? "فاتورة مرتجع مبيعات"
+                          ? "مرتجع مبيعات"
                           : printModal.data.kind === "purchase"
-                          ? "فاتورة توريد خامات"
-                          : "فاتورة مرتجع توريد"}{" "}
-                        رقم: {printModal.data.id}
+                          ? "فاتورة مشتريات"
+                          : "مرتجع مشتريات"}
                       </span>
-                      <span>
-                        التاريخ: {printModal.data.date} {printModal.data.time || ""}
+                      <span className="text-xs font-extrabold">
+                        رقم: {printModal.data.id} | التاريخ: {printModal.data.date}
                       </span>
                     </div>
-                    <div className="flex flex-wrap justify-between gap-2">
+                    <div className="flex flex-wrap justify-between gap-2 text-[11.5px]">
                       <span>
                         {printModal.data.partyType === "customer" ? "العميل" : "المورد"}:{" "}
                         <strong>{printModal.data.partyName}</strong>
@@ -7278,29 +7293,29 @@ const App = () => {
                       <span>السداد: {formatTreasuryLabel(printModal.data.paymentMethod)}</span>
                     </div>
                     {printModal.data.driverName && (
-                      <div>
+                      <div className="text-[11.5px]">
                         السائق: <strong>{printModal.data.driverName}</strong>
                       </div>
                     )}
 
-                    <table className="w-full border-collapse border border-black text-right mt-2">
+                    <table className="w-full border-collapse border border-black text-right mt-1">
                       <thead>
                         <tr className="bg-slate-200">
-                          <th className="border border-black p-1.5">الصنف</th>
-                          <th className="border border-black p-1.5">الكمية</th>
-                          <th className="border border-black p-1.5">السعر</th>
-                          <th className="border border-black p-1.5">الإجمالي</th>
+                          <th className="border border-black p-1">الصنف</th>
+                          <th className="border border-black p-1">الكمية</th>
+                          <th className="border border-black p-1">السعر</th>
+                          <th className="border border-black p-1">الإجمالي</th>
                         </tr>
                       </thead>
                       <tbody>
                         {(printModal.data.items || []).map((it, idx) => (
                           <tr key={idx}>
-                            <td className="border border-black p-1.5">{it.name}</td>
-                            <td className="border border-black p-1.5">
+                            <td className="border border-black p-1">{it.name}</td>
+                            <td className="border border-black p-1">
                               {it.qty} {it.unit || ""}
                             </td>
-                            <td className="border border-black p-1.5">{Number(it.price).toLocaleString()}</td>
-                            <td className="border border-black p-1.5 font-bold">
+                            <td className="border border-black p-1">{Number(it.price).toLocaleString()}</td>
+                            <td className="border border-black p-1 font-bold">
                               {Number(it.total).toLocaleString()}
                             </td>
                           </tr>
@@ -7308,12 +7323,12 @@ const App = () => {
                       </tbody>
                     </table>
 
-                    <div className="border border-black p-2.5 space-y-1 font-bold">
+                    <div className="border border-black p-2 space-y-0.5 font-bold text-[11.5px]">
                       <div className="flex justify-between">
                         <span>الرصيد السابق:</span>
                         <span>{Number(printModal.data.previousBalance || 0).toLocaleString()} ج.م</span>
                       </div>
-                      <div className="flex justify-between text-sm">
+                      <div className="flex justify-between text-xs">
                         <span>إجمالي الفاتورة:</span>
                         <span>{Number(printModal.data.total || 0).toLocaleString()} ج.م</span>
                       </div>
@@ -7321,9 +7336,19 @@ const App = () => {
                         <span>المدفوع / المحصل:</span>
                         <span>{Number(printModal.data.paidAmount || 0).toLocaleString()} ج.م</span>
                       </div>
-                      <div className="flex justify-between border-t border-black pt-1 text-sm">
+                      <div className="flex justify-between border-t border-black pt-0.5 text-xs">
                         <span>الرصيد الجديد:</span>
                         <span>{Number(printModal.data.newBalance || 0).toLocaleString()} ج.م</span>
+                      </div>
+                    </div>
+
+                    <div className="border-t border-dashed border-black pt-1.5 mt-1 space-y-1">
+                      <p className="text-[10px] leading-snug font-semibold m-0">
+                        اقر انا الموقع أدناه وبصفتي المفوض بالتوقيع عن الشركة المذكورة بأنني قد أستلمت البضاعة الموضحة بحالة جيدة وأتعهد بسداد قيمتها خلال الفترة المتفق عليها
+                      </p>
+                      <div className="flex justify-between text-[10px] font-bold pt-0.5">
+                        <span>التوقيع: ____________________</span>
+                        <span>الختم: ____________</span>
                       </div>
                     </div>
                   </div>
