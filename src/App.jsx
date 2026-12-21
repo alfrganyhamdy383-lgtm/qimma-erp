@@ -10,6 +10,10 @@ const FACTORY_INFO = {
   salesPhone: "01050585001",
   supplyPhone: "01050585003",
   address: "شوغي _ سيدي سالم _ كفرالشيخ _ مصر",
+  commercialRegister: "30930",
+  taxId: "142/5/00942/131/20/02",
+  invoicePledge:
+    "أقر أنا الموقع أدناه، وبصفتي المفوض بالتوقيع عن الشركة المذكورة بأنني قد استلمت البضاعة الموضحة بحالة جيدة وأتعهد بسداد قيمتها خلال الفترة المتفق عليها",
   generalManager: "حمدي الفرجاني",
   financialManager: "محمود فوزي سالم",
   copyright: "جميع الحقوق محفوظة للمهندس محمود فوزي سالم 01007895652",
@@ -199,6 +203,8 @@ const TREASURY_KIND_LABELS = {
   wallet: "محفظة إلكترونية",
 };
 
+const INITIAL_UNITS = ["قطعة", "كجم", "لتر", "كرتونة"];
+
 const ITEM_TYPE_LABELS = {
   raw: "خامة",
   semi_finished: "نصف مصنع",
@@ -349,6 +355,19 @@ const App = () => {
   const [suppliers, setSuppliers] = useState([]);
   const [accountsTree, setAccountsTree] = useState(INITIAL_ACCOUNTS_TREE);
   const [treasuriesList, setTreasuriesList] = useState(INITIAL_TREASURIES_LIST);
+  const [units, setUnits] = useState(INITIAL_UNITS);
+  const [unitModalOpen, setUnitModalOpen] = useState(false);
+  const [unitModalTarget, setUnitModalTarget] = useState("new_product");
+  const [newUnitName, setNewUnitName] = useState("");
+  const [unitModalError, setUnitModalError] = useState("");
+  const [showArchivedTreasuries, setShowArchivedTreasuries] = useState(false);
+  const [treasuryEditModal, setTreasuryEditModal] = useState({
+    open: false,
+    id: "",
+    name: "",
+    kind: "cash",
+    openingBalance: 0,
+  });
   const [invoices, setInvoices] = useState([]);
   const [vouchers, setVouchers] = useState([]);
   const [treasuryTransfers, setTreasuryTransfers] = useState([]);
@@ -407,6 +426,7 @@ const App = () => {
     suppliers,
     accountsTree,
     treasuriesList,
+    units,
     invoices,
     vouchers,
     treasuryTransfers,
@@ -589,6 +609,9 @@ const App = () => {
         if (Array.isArray(data.treasuriesList) && data.treasuriesList.length) {
           setTreasuriesList(data.treasuriesList);
         }
+        if (Array.isArray(data.units) && data.units.length) {
+          setUnits(data.units);
+        }
         if (Array.isArray(data.invoices)) setInvoices(data.invoices);
         if (Array.isArray(data.vouchers)) setVouchers(data.vouchers);
         if (Array.isArray(data.treasuryTransfers)) setTreasuryTransfers(data.treasuryTransfers);
@@ -656,6 +679,7 @@ const App = () => {
       suppliers: [],
       accountsTree: INITIAL_ACCOUNTS_TREE,
       treasuriesList: INITIAL_TREASURIES_LIST,
+      units: INITIAL_UNITS,
       invoices: [],
       vouchers: [],
       treasuryTransfers: [],
@@ -673,6 +697,7 @@ const App = () => {
     setSuppliers([]);
     setAccountsTree(INITIAL_ACCOUNTS_TREE);
     setTreasuriesList(INITIAL_TREASURIES_LIST);
+    setUnits(INITIAL_UNITS);
     setInvoices([]);
     setVouchers([]);
     setTreasuryTransfers([]);
@@ -737,6 +762,7 @@ const App = () => {
           Array.isArray(d.treasuriesList) && d.treasuriesList.length
             ? d.treasuriesList
             : INITIAL_TREASURIES_LIST,
+        units: Array.isArray(d.units) && d.units.length ? d.units : INITIAL_UNITS,
         invoices: Array.isArray(d.invoices) ? d.invoices : [],
         vouchers: Array.isArray(d.vouchers) ? d.vouchers : [],
         treasuryTransfers: Array.isArray(d.treasuryTransfers) ? d.treasuryTransfers : [],
@@ -760,6 +786,7 @@ const App = () => {
       setSuppliers(nextState.suppliers);
       setAccountsTree(nextState.accountsTree);
       setTreasuriesList(nextState.treasuriesList);
+      setUnits(nextState.units);
       setInvoices(nextState.invoices);
       setVouchers(nextState.vouchers);
       setTreasuryTransfers(nextState.treasuryTransfers);
@@ -1659,6 +1686,154 @@ const App = () => {
     setAccountsTree(nextTree);
     await persistCloudState({ accountsTree: nextTree });
     showToast("تم تحديث حالة تفعيل / إيقاف البند.");
+  };
+
+  const handleAddNewUnit = async (e) => {
+    e.preventDefault();
+    const cleaned = (newUnitName || "").trim().replace(/\s+/g, " ");
+    if (!cleaned) {
+      setUnitModalError("يرجى إدخال اسم وحدة القياس.");
+      return;
+    }
+    const normalized = cleaned.toLowerCase();
+    const exists = units.some((u) => String(u).trim().toLowerCase() === normalized);
+    if (exists) {
+      setUnitModalError("هذه الوحدة مسجلة بالفعل ولا يُسمح بتكرارها.");
+      return;
+    }
+    const nextUnits = [...units, cleaned];
+    setUnits(nextUnits);
+    if (unitModalTarget === "edit_item") {
+      setItemEditModal((prev) => ({ ...prev, unit: cleaned }));
+    } else {
+      setNewProductForm((prev) => ({ ...prev, unit: cleaned }));
+    }
+    await persistCloudState({ units: nextUnits });
+    setNewUnitName("");
+    setUnitModalError("");
+    setUnitModalOpen(false);
+    showToast(`تمت إضافة وحدة القياس (${cleaned}) بنجاح.`);
+  };
+
+  const calculateTreasuryCurrentBalance = (trId, openingBal) => {
+    const opening = Number(openingBal || 0);
+    let receiptsTotal = 0;
+    let paymentsTotal = 0;
+
+    invoices.forEach((inv) => {
+      if (inv.status === "deleted" || inv.paymentMethod !== trId) return;
+      const paid = Number(inv.paidAmount || 0);
+      if (paid <= 0) return;
+      if (inv.kind === "sale" || inv.kind === "purchase_return") {
+        receiptsTotal += paid;
+      } else if (inv.kind === "purchase" || inv.kind === "sale_return") {
+        paymentsTotal += paid;
+      }
+    });
+
+    vouchers.forEach((v) => {
+      if (v.treasury !== trId) return;
+      const amt = Number(v.amount || 0);
+      if (v.type === "receipt") {
+        receiptsTotal += amt;
+      } else {
+        paymentsTotal += amt;
+      }
+    });
+
+    treasuryTransfers.forEach((tf) => {
+      if (tf.toId === trId) receiptsTotal += Number(tf.amount || 0);
+      if (tf.fromId === trId) paymentsTotal += Number(tf.amount || 0);
+    });
+
+    return {
+      receiptsTotal: Number(receiptsTotal.toFixed(2)),
+      paymentsTotal: Number(paymentsTotal.toFixed(2)),
+      balance: Number((opening + receiptsTotal - paymentsTotal).toFixed(2)),
+    };
+  };
+
+  const getTreasuryMovementCount = (trId) => {
+    const invCount = invoices.filter(
+      (inv) => inv.status !== "deleted" && inv.paymentMethod === trId && Number(inv.paidAmount || 0) > 0
+    ).length;
+    const vchCount = vouchers.filter((v) => v.treasury === trId).length;
+    const trfCount = treasuryTransfers.filter((tf) => tf.fromId === trId || tf.toId === trId).length;
+    return invCount + vchCount + trfCount;
+  };
+
+  const handleOpenEditTreasuryModal = (tr) => {
+    setTreasuryEditModal({
+      open: true,
+      id: tr.id,
+      name: tr.name || "",
+      kind: tr.kind || "cash",
+      openingBalance: Number(tr.openingBalance || 0),
+    });
+  };
+
+  const handleSaveTreasuryEdit = async (e) => {
+    e.preventDefault();
+    const cleanedName = (treasuryEditModal.name || "").trim();
+    if (!cleanedName) {
+      showToast("يرجى إدخال اسم الخزينة.", "error");
+      return;
+    }
+    const nextOpening = Number(treasuryEditModal.openingBalance || 0);
+    const calc = calculateTreasuryCurrentBalance(treasuryEditModal.id, nextOpening);
+
+    const nextList = treasuriesList.map((t) =>
+      t.id === treasuryEditModal.id
+        ? {
+            ...t,
+            name: cleanedName,
+            openingBalance: nextOpening,
+            balance: calc.balance,
+          }
+        : t
+    );
+
+    const nextAudit = appendAuditLog(
+      "تعديل خزينة",
+      `تعديل الخزينة (${cleanedName}) — رصيد أول المدة: ${nextOpening.toLocaleString()} — الرصيد الحالي المعاد حسابه: ${calc.balance.toLocaleString()} ج.م`,
+      calc.balance,
+      false
+    );
+
+    setTreasuriesList(nextList);
+    setAuditLogs(nextAudit);
+    await persistCloudState({ treasuriesList: nextList, auditLogs: nextAudit });
+    setTreasuryEditModal((prev) => ({ ...prev, open: false }));
+    showToast("تم تحديث بيانات الخزينة وإعادة حساب الرصيد الحالي بدقة.");
+  };
+
+  const handleArchiveTreasury = async (tr) => {
+    const nextList = treasuriesList.map((t) =>
+      t.id === tr.id ? { ...t, archived: !t.archived } : t
+    );
+    setTreasuriesList(nextList);
+    await persistCloudState({ treasuriesList: nextList });
+    showToast(tr.archived ? "تم تفعيل الخزينة." : "تم أرشفة / تعطيل الخزينة للحفاظ على سلامة القيود.");
+  };
+
+  const handleDeleteTreasurySafe = async (tr) => {
+    const movCount = getTreasuryMovementCount(tr.id);
+    if (movCount > 0) {
+      showToast(
+        `لا يمكن حذف الخزينة (${tr.name}) لوجود (${movCount}) حركة مسجلة عليها؛ استخدم خيار (أرشفة / تعطيل) للحفاظ على سلامة القيود.`,
+        "error"
+      );
+      return;
+    }
+    const nextList = treasuriesList.filter((t) => t.id !== tr.id);
+    setTreasuriesList(nextList);
+    if (selectedTreasuryId === tr.id) {
+      const fallback = nextList[0]?.id || "";
+      setSelectedTreasuryId(fallback);
+      setVoucherForm((prev) => ({ ...prev, treasury: fallback }));
+    }
+    await persistCloudState({ treasuriesList: nextList });
+    showToast(`تم حذف الخزينة (${tr.name}) بنجاح.`);
   };
 
   const handleAddTreasury = async (e) => {
@@ -4343,13 +4518,33 @@ const App = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">الوحدة</label>
-                    <input
-                      type="text"
-                      value={newProductForm.unit}
-                      onChange={(e) => setNewProductForm({ ...newProductForm, unit: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                    />
+                    <label className="block text-xs font-bold text-slate-700 mb-1">وحدة القياس</label>
+                    <div className="flex items-center gap-1">
+                      <select
+                        value={newProductForm.unit}
+                        onChange={(e) => setNewProductForm({ ...newProductForm, unit: e.target.value })}
+                        className="w-full px-2 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+                      >
+                        {units.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUnitModalTarget("new_product");
+                          setNewUnitName("");
+                          setUnitModalError("");
+                          setUnitModalOpen(true);
+                        }}
+                        title="إضافة وحدة قياس جديدة"
+                        className="px-2.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black shrink-0"
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
 
                   <div>
@@ -4974,31 +5169,85 @@ const App = () => {
 
             {activeTab === "treasury" && (
               <div className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {treasuriesList.map((tr) => (
-                    <div
-                      key={tr.id}
-                      onClick={() => setSelectedTreasuryId(tr.id)}
-                      className={`bg-white rounded-2xl border p-4 cursor-pointer transition ${
-                        selectedTreasuryId === tr.id
-                          ? "border-emerald-600 ring-2 ring-emerald-500/20"
-                          : "border-slate-200 hover:border-slate-300"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800">
-                          {TREASURY_KIND_LABELS[tr.kind] || "خزينة"}
-                        </span>
-                        <span className="text-[11px] text-slate-400">
-                          أول المدة: {Number(tr.openingBalance || 0).toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="text-sm text-slate-800 font-extrabold mt-2">{tr.name}</div>
-                      <div className="text-2xl font-extrabold text-emerald-700 mt-1">
-                        {Number(tr.balance || 0).toLocaleString()} ج.م
-                      </div>
-                    </div>
-                  ))}
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-extrabold text-slate-900">إدارة الخزائن والحسابات البنكية والمحافظ</h3>
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showArchivedTreasuries}
+                        onChange={(e) => setShowArchivedTreasuries(e.target.checked)}
+                      />
+                      <span>إظهار الخزائن المؤرشفة / المعطلة</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {treasuriesList
+                      .filter((tr) => showArchivedTreasuries || !tr.archived)
+                      .map((tr) => {
+                        const movCount = getTreasuryMovementCount(tr.id);
+                        return (
+                          <div
+                            key={tr.id}
+                            onClick={() => setSelectedTreasuryId(tr.id)}
+                            className={`bg-white rounded-2xl border p-4 cursor-pointer transition space-y-2 ${
+                              selectedTreasuryId === tr.id
+                                ? "border-emerald-600 ring-2 ring-emerald-500/20"
+                                : "border-slate-200 hover:border-slate-300"
+                            } ${tr.archived ? "opacity-70 bg-slate-50" : ""}`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800">
+                                {TREASURY_KIND_LABELS[tr.kind] || "خزينة"}
+                              </span>
+                              {tr.archived && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                                  مؤرشفة / معطلة
+                                </span>
+                              )}
+                              <span className="text-[11px] text-slate-400">
+                                أول المدة: {Number(tr.openingBalance || 0).toLocaleString()}
+                              </span>
+                            </div>
+                            <div className="text-sm text-slate-800 font-extrabold">{tr.name}</div>
+                            <div className="text-2xl font-extrabold text-emerald-700">
+                              {Number(tr.balance || 0).toLocaleString()} ج.م
+                            </div>
+                            <div
+                              className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditTreasuryModal(tr)}
+                                className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold"
+                              >
+                                تعديل
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleArchiveTreasury(tr)}
+                                className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold"
+                              >
+                                {tr.archived ? "تفعيل" : "أرشفة / تعطيل"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTreasurySafe(tr)}
+                                title={
+                                  movCount > 0
+                                    ? `يوجد ${movCount} حركة على هذه الخزينة`
+                                    : "حذف الخزينة"
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-bold"
+                              >
+                                حذف {movCount > 0 ? `(${movCount})` : ""}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
                 </div>
 
                 <form
@@ -7054,14 +7303,33 @@ const App = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">الوحدة</label>
-                  <input
-                    type="text"
-                    required
-                    value={itemEditModal.unit}
-                    onChange={(e) => setItemEditModal({ ...itemEditModal, unit: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                  />
+                  <label className="block font-bold text-slate-700 mb-1">وحدة القياس</label>
+                  <div className="flex items-center gap-1">
+                    <select
+                      value={itemEditModal.unit}
+                      onChange={(e) => setItemEditModal({ ...itemEditModal, unit: e.target.value })}
+                      className="w-full px-2 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                    >
+                      {units.map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUnitModalTarget("edit_item");
+                        setNewUnitName("");
+                        setUnitModalError("");
+                        setUnitModalOpen(true);
+                      }}
+                      title="إضافة وحدة قياس جديدة"
+                      className="px-2.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black shrink-0"
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">تصنيف الصنف</label>
@@ -7251,6 +7519,21 @@ const App = () => {
                   <div className="text-[11px]">
                     مبيعات: {FACTORY_INFO.salesPhone} | توريد: {FACTORY_INFO.supplyPhone}
                   </div>
+                  <div className="text-[11px] font-bold mt-1 flex flex-wrap items-center justify-center gap-4">
+                    <span>س.ت: {FACTORY_INFO.commercialRegister}</span>
+                    <span>ب.ض: {FACTORY_INFO.taxId}</span>
+                  </div>
+                  {printModal.type === "invoice" && printModal.data && (
+                    <div className="mt-1.5 inline-block px-3 py-0.5 border border-black font-black text-xs">
+                      {printModal.data.kind === "sale"
+                        ? "فاتورة مبيعات"
+                        : printModal.data.kind === "sale_return"
+                        ? "فاتورة مرتجع مبيعات"
+                        : printModal.data.kind === "purchase"
+                        ? "فاتورة مشتريات"
+                        : "فاتورة مرتجع مشتريات"}
+                    </div>
+                  )}
                 </div>
 
                 {printModal.type === "invoice" && printModal.data && (
@@ -7324,6 +7607,17 @@ const App = () => {
                       <div className="flex justify-between border-t border-black pt-1 text-sm">
                         <span>الرصيد الجديد:</span>
                         <span>{Number(printModal.data.newBalance || 0).toLocaleString()} ج.م</span>
+                      </div>
+                    </div>
+
+                    <div className="border border-black p-2.5 mt-3 space-y-3 text-[11px]">
+                      <div className="font-bold leading-relaxed">
+                        {FACTORY_INFO.invoicePledge}
+                      </div>
+                      <div className="flex justify-between items-end pt-2 text-[11px] font-bold">
+                        <div>الاسم: .................................</div>
+                        <div>التوقيع: .................................</div>
+                        <div>التاريخ: ..... / ..... / 2026</div>
                       </div>
                     </div>
                   </div>
@@ -7572,6 +7866,157 @@ const App = () => {
                 )}
               </div>
             </div>
+          </div>
+        )}
+
+        {unitModalOpen && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 no-print">
+            <form
+              onSubmit={handleAddNewUnit}
+              className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <h3 className="text-sm font-extrabold text-slate-900">إضافة وحدة قياس جديدة</h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnitModalOpen(false);
+                    setUnitModalError("");
+                  }}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-800"
+                >
+                  إغلاق
+                </button>
+              </div>
+
+              {unitModalError && (
+                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+                  {unitModalError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">اسم الوحدة</label>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={newUnitName}
+                  onChange={(e) => {
+                    setNewUnitName(e.target.value);
+                    if (unitModalError) setUnitModalError("");
+                  }}
+                  placeholder="مثال: صفيحة، جركن، عبوة..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setUnitModalOpen(false)}
+                  className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold"
+                >
+                  حفظ الوحدة
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {treasuryEditModal.open && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 no-print">
+            <form
+              onSubmit={handleSaveTreasuryEdit}
+              className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                <h3 className="text-sm font-extrabold text-slate-900">تعديل بيانات الخزينة</h3>
+                <button
+                  type="button"
+                  onClick={() => setTreasuryEditModal((prev) => ({ ...prev, open: false }))}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-800"
+                >
+                  إغلاق
+                </button>
+              </div>
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">اسم الخزينة</label>
+                  <input
+                    type="text"
+                    required
+                    value={treasuryEditModal.name}
+                    onChange={(e) => setTreasuryEditModal({ ...treasuryEditModal, name: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">رصيد أول المدة (opening_balance)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    value={treasuryEditModal.openingBalance}
+                    onChange={(e) =>
+                      setTreasuryEditModal({ ...treasuryEditModal, openingBalance: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
+                  />
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1">
+                  {(() => {
+                    const calc = calculateTreasuryCurrentBalance(
+                      treasuryEditModal.id,
+                      treasuryEditModal.openingBalance
+                    );
+                    return (
+                      <>
+                        <div className="flex justify-between text-slate-600">
+                          <span>إجمالي المقبوضات والوارد:</span>
+                          <span className="font-bold text-emerald-700">
+                            {calc.receiptsTotal.toLocaleString()} ج.م
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-slate-600">
+                          <span>إجمالي المدفوعات والمنصرف:</span>
+                          <span className="font-bold text-red-600">
+                            {calc.paymentsTotal.toLocaleString()} ج.م
+                          </span>
+                        </div>
+                        <div className="flex justify-between border-t border-slate-200 pt-1 font-extrabold text-slate-900">
+                          <span>الرصيد الحالي المعاد حسابه:</span>
+                          <span className="text-emerald-800">{calc.balance.toLocaleString()} ج.م</span>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setTreasuryEditModal((prev) => ({ ...prev, open: false }))}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold"
+                >
+                  حفظ التعديل وإعادة الحساب
+                </button>
+              </div>
+            </form>
           </div>
         )}
 
