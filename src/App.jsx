@@ -418,6 +418,9 @@ const App = () => {
   });
   const [showArchivedItems, setShowArchivedItems] = useState(false);
 
+  const [partners, setPartners] = useState([]);
+  const [partnerTransactions, setPartnerTransactions] = useState([]);
+
   const latestStateRef = useRef({});
   latestStateRef.current = {
     users,
@@ -438,6 +441,8 @@ const App = () => {
     partyProductPrices,
     measurementUnits,
     balanceSheetConfig,
+    partners,
+    partnerTransactions,
   };
 
   const [printModal, setPrintModal] = useState({
@@ -485,6 +490,29 @@ const App = () => {
   const [voucherPartySearch, setVoucherPartySearch] = useState("");
   const [statementCustomerSearch, setStatementCustomerSearch] = useState("");
   const [statementSupplierSearch, setStatementSupplierSearch] = useState("");
+  const [statementViewKind, setStatementViewKind] = useState("customer");
+  const [showTreasuryStatement, setShowTreasuryStatement] = useState(false);
+  const [treasuryFilterMode, setTreasuryFilterMode] = useState("all");
+  const [treasuryDateFrom, setTreasuryDateFrom] = useState(todayStr());
+  const [treasuryDateTo, setTreasuryDateTo] = useState(todayStr());
+  const [editingPartnerId, setEditingPartnerId] = useState(null);
+  const [partnerForm, setPartnerForm] = useState({
+    name: "",
+    sharePercent: "",
+    phone: "",
+    openingBalance: 0,
+    notes: "",
+  });
+  const [partnerTxForm, setPartnerTxForm] = useState({
+    partnerId: "",
+    type: "withdrawal",
+    treasuryId: "",
+    amount: "",
+    date: todayStr(),
+    notes: "",
+  });
+  const [statementPartnerId, setStatementPartnerId] = useState("");
+  const [statementPartnerSearch, setStatementPartnerSearch] = useState("");
   const [transferForm, setTransferForm] = useState({
     fromId: "cash",
     toId: "bank",
@@ -636,6 +664,8 @@ const App = () => {
         if (data.balanceSheetConfig && typeof data.balanceSheetConfig === "object") {
           setBalanceSheetConfig((prev) => ({ ...prev, ...data.balanceSheetConfig }));
         }
+        if (Array.isArray(data.partners)) setPartners(data.partners);
+        if (Array.isArray(data.partnerTransactions)) setPartnerTransactions(data.partnerTransactions);
       },
       (error) => {
         console.error("خطأ في الاستماع للتحديثات السحابية:", error);
@@ -1559,27 +1589,46 @@ const App = () => {
     let expenseCategory = "";
     let expenseType = "";
 
+    let previousBalance = null;
+    let newBalance = null;
+
     const tr = updatedTreasuries.find((t) => t.id === vch.treasury);
     if (vch.type === "receipt") {
       const cust = updatedCustomers.find((c) => c.id === vch.partyId);
       partyName = cust?.name || vch.partyName || "";
       if (tr) tr.balance = Number((Number(tr.balance) + amt).toFixed(2));
-      if (cust) cust.balance = Number((Number(cust.balance) - amt).toFixed(2));
+      if (cust) {
+        previousBalance = Number(cust.balance || 0);
+        newBalance = Number((previousBalance - amt).toFixed(2));
+        cust.balance = newBalance;
+      }
     } else if (vch.type === "customer_payout") {
       const cust = updatedCustomers.find((c) => c.id === vch.partyId);
       partyName = cust?.name || vch.partyName || "";
       if (tr) tr.balance = Number((Number(tr.balance) - amt).toFixed(2));
-      if (cust) cust.balance = Number((Number(cust.balance) + amt).toFixed(2));
+      if (cust) {
+        previousBalance = Number(cust.balance || 0);
+        newBalance = Number((previousBalance + amt).toFixed(2));
+        cust.balance = newBalance;
+      }
     } else if (vch.type === "payment") {
       const supp = updatedSuppliers.find((s) => s.id === vch.partyId);
       partyName = supp?.name || vch.partyName || "";
       if (tr) tr.balance = Number((Number(tr.balance) - amt).toFixed(2));
-      if (supp) supp.balance = Number((Number(supp.balance) - amt).toFixed(2));
+      if (supp) {
+        previousBalance = Number(supp.balance || 0);
+        newBalance = Number((previousBalance - amt).toFixed(2));
+        supp.balance = newBalance;
+      }
     } else if (vch.type === "supplier_receipt") {
       const supp = updatedSuppliers.find((s) => s.id === vch.partyId);
       partyName = supp?.name || vch.partyName || "";
       if (tr) tr.balance = Number((Number(tr.balance) + amt).toFixed(2));
-      if (supp) supp.balance = Number((Number(supp.balance) + amt).toFixed(2));
+      if (supp) {
+        previousBalance = Number(supp.balance || 0);
+        newBalance = Number((previousBalance + amt).toFixed(2));
+        supp.balance = newBalance;
+      }
     } else {
       const acc = accountsTree.find((a) => a.id === vch.partyId);
       partyName = acc?.name || vch.partyName || "";
@@ -1589,7 +1638,15 @@ const App = () => {
     }
 
     return {
-      finalVoucher: { ...vch, partyName, expenseCategory, expenseType, amount: amt },
+      finalVoucher: {
+        ...vch,
+        partyName,
+        expenseCategory,
+        expenseType,
+        amount: amt,
+        previousBalance,
+        newBalance,
+      },
       nextTreasuriesList: updatedTreasuries,
       nextCustomers: updatedCustomers,
       nextSuppliers: updatedSuppliers,
@@ -3174,20 +3231,260 @@ const App = () => {
     return { party, rows: flatRows };
   };
 
-  const buildTreasuryStatement = (trId) => {
+  const getPartnerTxTypeLabel = (type) => {
+    if (type === "deposit") return "إيداع / تمويل من الشريك";
+    if (type === "withdrawal") return "مسحوبات الشريك";
+    return "توزيع أرباح للشريك";
+  };
+
+  const handleSavePartner = async (e) => {
+    e.preventDefault();
+    const name = partnerForm.name.trim();
+    if (!name) {
+      showToast("يرجى إدخال اسم الشريك.", "error");
+      return;
+    }
+    const sharePercent = Number(partnerForm.sharePercent || 0);
+    const opening = Number(partnerForm.openingBalance || 0);
+
+    if (editingPartnerId) {
+      const target = partners.find((p) => p.id === editingPartnerId);
+      if (!target) return;
+      const oldOpening = Number(target.openingBalance || 0);
+      const diff = Number((opening - oldOpening).toFixed(2));
+      const nextBalance = Number((Number(target.balance || 0) + diff).toFixed(2));
+      const nextPartners = partners.map((p) =>
+        p.id === editingPartnerId
+          ? {
+              ...p,
+              name,
+              sharePercent,
+              phone: partnerForm.phone.trim(),
+              openingBalance: opening,
+              balance: nextBalance,
+              notes: partnerForm.notes.trim(),
+            }
+          : p
+      );
+      const nextAudit = appendAuditLog(
+        "تعديل بيانات شريك",
+        `تعديل الشريك (${name}) — نسبة المشاركة ${sharePercent}%`,
+        opening,
+        true
+      );
+      setPartners(nextPartners);
+      setAuditLogs(nextAudit);
+      await persistCloudState({ partners: nextPartners, auditLogs: nextAudit });
+      setEditingPartnerId(null);
+      setPartnerForm({ name: "", sharePercent: "", phone: "", openingBalance: 0, notes: "" });
+      showToast("تم تحديث بيانات الشريك بنجاح.");
+      return;
+    }
+
+    const newPartner = {
+      id: `PRT-${Date.now().toString().slice(-6)}`,
+      name,
+      sharePercent,
+      phone: partnerForm.phone.trim(),
+      openingBalance: opening,
+      balance: opening,
+      notes: partnerForm.notes.trim(),
+    };
+    const nextPartners = [...partners, newPartner];
+    const nextAudit = appendAuditLog(
+      "إضافة شريك جديد",
+      `إضافة الشريك (${name}) بنسبة ${sharePercent}% ورصيد أول مدة ${opening.toLocaleString()} ج.م`,
+      opening,
+      false
+    );
+    setPartners(nextPartners);
+    setAuditLogs(nextAudit);
+    if (!partnerTxForm.partnerId) {
+      setPartnerTxForm((prev) => ({ ...prev, partnerId: newPartner.id }));
+    }
+    if (!statementPartnerId) setStatementPartnerId(newPartner.id);
+    await persistCloudState({ partners: nextPartners, auditLogs: nextAudit });
+    setPartnerForm({ name: "", sharePercent: "", phone: "", openingBalance: 0, notes: "" });
+    showToast(`تمت إضافة الشريك (${name}) بنجاح.`);
+  };
+
+  const handleSavePartnerTransaction = async (e) => {
+    e.preventDefault();
+    const targetPartnerId = partnerTxForm.partnerId || partners[0]?.id || "";
+    const partner = partners.find((p) => p.id === targetPartnerId);
+    if (!partner) {
+      showToast("يرجى إضافة شريك واختياره أولاً.", "error");
+      return;
+    }
+    const amt = Number(partnerTxForm.amount || 0);
+    if (amt <= 0) {
+      showToast("يرجى إدخال مبلغ صحيح أكبر من صفر.", "error");
+      return;
+    }
+    const isCashMovement = partnerTxForm.type === "deposit" || partnerTxForm.type === "withdrawal";
+    const targetTrId = isCashMovement ? partnerTxForm.treasuryId || treasuriesList[0]?.id || "" : "";
+    const targetTr = isCashMovement ? treasuriesList.find((t) => t.id === targetTrId) : null;
+    if (isCashMovement && !targetTr) {
+      showToast("يرجى اختيار الخزينة / البنك.", "error");
+      return;
+    }
+
+    const previousBalance = Number(partner.balance || 0);
+    const nextPartnerBalance =
+      partnerTxForm.type === "withdrawal"
+        ? Number((previousBalance - amt).toFixed(2))
+        : Number((previousBalance + amt).toFixed(2));
+
+    const nextPartners = partners.map((p) =>
+      p.id === partner.id ? { ...p, balance: nextPartnerBalance } : p
+    );
+
+    const nextTreasuries = isCashMovement
+      ? treasuriesList.map((t) => {
+          if (t.id !== targetTr.id) return t;
+          const delta = partnerTxForm.type === "deposit" ? amt : -amt;
+          return { ...t, balance: Number((Number(t.balance || 0) + delta).toFixed(2)) };
+        })
+      : treasuriesList;
+
+    const txRecord = {
+      id: `PTX-${Date.now().toString().slice(-6)}`,
+      partnerId: partner.id,
+      partnerName: partner.name,
+      type: partnerTxForm.type,
+      amount: amt,
+      previousBalance,
+      newBalance: nextPartnerBalance,
+      treasuryId: targetTr ? targetTr.id : "",
+      treasuryName: targetTr ? formatTreasuryLabel(targetTr.id) : "بدون حركة خزينة",
+      date: partnerTxForm.date || todayStr(),
+      time: nowTimeStr(),
+      notes: partnerTxForm.notes.trim(),
+      createdBy: currentUser?.name || "مستخدم",
+    };
+
+    const nextPartnerTxs = [txRecord, ...partnerTransactions];
+    const nextAudit = appendAuditLog(
+      "حركة جاري شريك",
+      `${getPartnerTxTypeLabel(txRecord.type)} للشريك (${partner.name}) مبلغ ${amt.toLocaleString()} ج.م${
+        targetTr ? ` عبر ${txRecord.treasuryName}` : ""
+      }`,
+      amt,
+      false
+    );
+
+    setPartners(nextPartners);
+    setTreasuriesList(nextTreasuries);
+    setPartnerTransactions(nextPartnerTxs);
+    setAuditLogs(nextAudit);
+
+    await persistCloudState({
+      partners: nextPartners,
+      treasuriesList: nextTreasuries,
+      partnerTransactions: nextPartnerTxs,
+      auditLogs: nextAudit,
+    });
+
+    setPartnerTxForm((prev) => ({ ...prev, amount: "", notes: "" }));
+    showToast("تم تسجيل حركة جاري الشريك وتحديث الأرصدة بنجاح.");
+  };
+
+  const handleDeletePartnerTransaction = async (tx) => {
+    if (!tx) return;
+    const amt = Number(tx.amount || 0);
+    const nextPartners = partners.map((p) => {
+      if (p.id !== tx.partnerId) return p;
+      const reverted =
+        tx.type === "withdrawal"
+          ? Number((Number(p.balance || 0) + amt).toFixed(2))
+          : Number((Number(p.balance || 0) - amt).toFixed(2));
+      return { ...p, balance: reverted };
+    });
+
+    const isCashMovement = (tx.type === "deposit" || tx.type === "withdrawal") && tx.treasuryId;
+    const nextTreasuries = isCashMovement
+      ? treasuriesList.map((t) => {
+          if (t.id !== tx.treasuryId) return t;
+          const delta = tx.type === "deposit" ? -amt : amt;
+          return { ...t, balance: Number((Number(t.balance || 0) + delta).toFixed(2)) };
+        })
+      : treasuriesList;
+
+    const nextPartnerTxs = partnerTransactions.filter((item) => item.id !== tx.id);
+    const nextAudit = appendAuditLog(
+      "حذف حركة جاري شريك",
+      `تم حذف الحركة ${tx.id} (${tx.partnerName}) وعكس أثرها`,
+      amt,
+      true
+    );
+
+    setPartners(nextPartners);
+    setTreasuriesList(nextTreasuries);
+    setPartnerTransactions(nextPartnerTxs);
+    setAuditLogs(nextAudit);
+
+    await persistCloudState({
+      partners: nextPartners,
+      treasuriesList: nextTreasuries,
+      partnerTransactions: nextPartnerTxs,
+      auditLogs: nextAudit,
+    });
+    showToast("تم حذف حركة الشريك وعكس أثرها بنجاح.", "warning");
+  };
+
+  const buildPartnerStatement = (partnerId) => {
+    const partner = partners.find((p) => p.id === partnerId) || partners[0];
+    if (!partner) return { partner: null, rows: [] };
+    const entries = [];
+    const opening = Number(partner.openingBalance || 0);
+    if (opening !== 0) {
+      entries.push({
+        id: "PRT-OPEN",
+        date: "—",
+        time: "00:00:00",
+        description: "رصيد أول المدة للشريك",
+        channel: "—",
+        debit: opening < 0 ? Math.abs(opening) : 0,
+        credit: opening > 0 ? opening : 0,
+      });
+    }
+    partnerTransactions
+      .filter((tx) => tx.partnerId === partner.id)
+      .forEach((tx) => {
+        const amt = Number(tx.amount || 0);
+        const isWithdrawal = tx.type === "withdrawal";
+        entries.push({
+          id: tx.id,
+          date: tx.date,
+          time: tx.time || "00:00:00",
+          description: `${getPartnerTxTypeLabel(tx.type)} (${tx.id})${tx.notes ? ` - ${tx.notes}` : ""}`,
+          channel: tx.treasuryName || "بدون خزينة",
+          debit: isWithdrawal ? amt : 0,
+          credit: !isWithdrawal ? amt : 0,
+        });
+      });
+
+    entries.sort((a, b) => {
+      if (a.id === "PRT-OPEN") return -1;
+      if (b.id === "PRT-OPEN") return 1;
+      return `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`);
+    });
+
+    let running = 0;
+    const rows = entries.map((it) => {
+      running = Number((running + it.credit - it.debit).toFixed(2));
+      return { ...it, balance: running };
+    });
+
+    return { partner, rows };
+  };
+
+  const buildTreasuryStatement = (trId, filterMode = "all", dateFrom = "", dateTo = "") => {
     const tr = treasuriesList.find((t) => t.id === trId) || treasuriesList[0];
-    if (!tr) return { treasury: null, rows: [] };
+    if (!tr) return { treasury: null, rows: [], periodLabel: "الكل", totalInflow: 0, totalOutflow: 0 };
 
     const items = [];
     const opening = Number(tr.openingBalance || 0);
-    items.push({
-      id: "TR-OPEN",
-      date: "—",
-      time: "00:00:00",
-      description: "رصيد أول المدة للخزينة",
-      inflow: opening > 0 ? opening : 0,
-      outflow: opening < 0 ? Math.abs(opening) : 0,
-    });
 
     invoices
       .filter((inv) => inv.paymentMethod === tr.id && inv.status !== "deleted")
@@ -3243,19 +3540,72 @@ const App = () => {
       }
     });
 
-    items.sort((a, b) => {
-      if (a.id === "TR-OPEN") return -1;
-      if (b.id === "TR-OPEN") return 1;
-      return `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`);
+    partnerTransactions
+      .filter((tx) => tx.treasuryId === tr.id && (tx.type === "deposit" || tx.type === "withdrawal"))
+      .forEach((tx) => {
+        const amt = Number(tx.amount || 0);
+        const isIn = tx.type === "deposit";
+        items.push({
+          id: tx.id,
+          date: tx.date,
+          time: tx.time || "00:00:00",
+          description: `${getPartnerTxTypeLabel(tx.type)} — ${tx.partnerName} ${tx.notes ? `(${tx.notes})` : ""}`,
+          inflow: isIn ? amt : 0,
+          outflow: !isIn ? amt : 0,
+        });
+      });
+
+    items.sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+
+    const effFrom =
+      filterMode === "day" ? dateFrom : filterMode === "range" ? dateFrom : "";
+    const effTo =
+      filterMode === "day" ? dateFrom : filterMode === "range" ? dateTo : "";
+
+    let openingForView = opening;
+    const filteredItems = [];
+
+    items.forEach((it) => {
+      if (effFrom && it.date < effFrom) {
+        openingForView = Number((openingForView + it.inflow - it.outflow).toFixed(2));
+        return;
+      }
+      if (effTo && it.date > effTo) {
+        return;
+      }
+      filteredItems.push(it);
     });
 
-    let running = 0;
-    const rows = items.map((it) => {
+    const rows = [
+      {
+        id: "TR-OPEN",
+        date: effFrom || "—",
+        time: "00:00:00",
+        description: effFrom ? `رصيد ما قبل الفترة (قبل ${effFrom})` : "رصيد أول المدة للخزينة",
+        inflow: openingForView > 0 ? openingForView : 0,
+        outflow: openingForView < 0 ? Math.abs(openingForView) : 0,
+        balance: openingForView,
+      },
+    ];
+
+    let running = openingForView;
+    let totalInflow = 0;
+    let totalOutflow = 0;
+    filteredItems.forEach((it) => {
+      totalInflow = Number((totalInflow + it.inflow).toFixed(2));
+      totalOutflow = Number((totalOutflow + it.outflow).toFixed(2));
       running = Number((running + it.inflow - it.outflow).toFixed(2));
-      return { ...it, balance: running };
+      rows.push({ ...it, balance: running });
     });
 
-    return { treasury: tr, rows };
+    const periodLabel =
+      filterMode === "day" && effFrom
+        ? `يوم ${effFrom}`
+        : filterMode === "range" && (effFrom || effTo)
+        ? `من ${effFrom || "البداية"} إلى ${effTo || "الآن"}`
+        : "كل الحركات";
+
+    return { treasury: tr, rows, periodLabel, totalInflow, totalOutflow, closingBalance: running };
   };
 
   const balanceSheetSummary = useMemo(() => {
@@ -3506,7 +3856,15 @@ const App = () => {
     "supplier",
     statementSupplierId || suppliers[0]?.id || ""
   );
-  const treasuryStatement = buildTreasuryStatement(selectedTreasuryId);
+  const treasuryStatement = buildTreasuryStatement(
+    selectedTreasuryId,
+    treasuryFilterMode,
+    treasuryDateFrom,
+    treasuryDateTo
+  );
+  const partnerStatementData = buildPartnerStatement(
+    statementPartnerId || partners[0]?.id || ""
+  );
   const dailyProductionReport = productionLogs.filter((l) => l.date === dailyReportDate);
 
   const filteredCustomersForDisplay = customers.filter((c) => {
@@ -5246,9 +5604,12 @@ const App = () => {
                   {treasuriesList.map((tr) => (
                     <div
                       key={tr.id}
-                      onClick={() => setSelectedTreasuryId(tr.id)}
+                      onClick={() => {
+                        setSelectedTreasuryId(tr.id);
+                        setShowTreasuryStatement(true);
+                      }}
                       className={`bg-white rounded-2xl border p-4 cursor-pointer transition ${
-                        selectedTreasuryId === tr.id
+                        selectedTreasuryId === tr.id && showTreasuryStatement
                           ? "border-emerald-600 ring-2 ring-emerald-500/20"
                           : "border-slate-200 hover:border-slate-300"
                       }`}
@@ -5826,91 +6187,182 @@ const App = () => {
                   </div>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-bold text-slate-700">كشف حساب الخزينة:</span>
-                      <select
-                        value={selectedTreasuryId}
-                        onChange={(e) => setSelectedTreasuryId(e.target.value)}
-                        className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
-                      >
-                        {treasuriesList.map((tr) => (
-                          <option key={tr.id} value={tr.id}>
-                            {TREASURY_KIND_LABELS[tr.kind]} — {tr.name}
-                          </option>
-                        ))}
-                      </select>
+                {showTreasuryStatement ? (
+                  <div className="bg-white rounded-2xl border border-emerald-300 p-5 shadow-sm space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-extrabold text-emerald-900">
+                          كشف حساب الخزينة ({treasuryStatement.periodLabel}):
+                        </span>
+                        <select
+                          value={selectedTreasuryId}
+                          onChange={(e) => setSelectedTreasuryId(e.target.value)}
+                          className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
+                        >
+                          {treasuriesList.map((tr) => (
+                            <option key={tr.id} value={tr.id}>
+                              {TREASURY_KIND_LABELS[tr.kind]} — {tr.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPrintModal({
+                              open: true,
+                              type: "treasury_statement",
+                              paperSize: "a4",
+                              data: treasuryStatement,
+                            })
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                        >
+                          طباعة كشف الخزينة
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            exportToExcelCSV(
+                              `treasury-statement-${treasuryStatement.treasury?.id || "cash"}`,
+                              ["التاريخ", "البيان", "وارد / مقبوضات", "منصرف / مدفوعات", "الرصيد"],
+                              treasuryStatement.rows.map((r) => [
+                                r.date,
+                                r.description,
+                                r.inflow,
+                                r.outflow,
+                                r.balance,
+                              ])
+                            )
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                        >
+                          تصدير Excel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowTreasuryStatement(false)}
+                          className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+                        >
+                          إغلاق الكشف
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPrintModal({
-                            open: true,
-                            type: "treasury_statement",
-                            paperSize: "a4",
-                            data: treasuryStatement,
-                          })
-                        }
-                        className="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-bold"
-                      >
-                        طباعة كشف الخزينة
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          exportToExcelCSV(
-                            `treasury-statement-${treasuryStatement.treasury?.id || "cash"}`,
-                            ["التاريخ", "البيان", "وارد / مقبوضات", "منصرف / مدفوعات", "الرصيد"],
-                            treasuryStatement.rows.map((r) => [
-                              r.date,
-                              r.description,
-                              r.inflow,
-                              r.outflow,
-                              r.balance,
-                            ])
-                          )
-                        }
-                        className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
-                      >
-                        تصدير Excel
-                      </button>
-                    </div>
-                  </div>
 
-                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                    <table className="w-full text-xs text-right">
-                      <thead className="bg-slate-100 text-slate-700 font-bold">
-                        <tr>
-                          <th className="p-2.5">التاريخ</th>
-                          <th className="p-2.5">البيان</th>
-                          <th className="p-2.5">وارد</th>
-                          <th className="p-2.5">منصرف</th>
-                          <th className="p-2.5">الرصيد</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {treasuryStatement.rows.map((r, i) => (
-                          <tr key={`${r.id}-${i}`}>
-                            <td className="p-2.5">{r.date}</td>
-                            <td className="p-2.5 font-medium">{r.description}</td>
-                            <td className="p-2.5 font-bold text-emerald-700">
-                              {Number(r.inflow || 0).toLocaleString()}
-                            </td>
-                            <td className="p-2.5 font-bold text-red-600">
-                              {Number(r.outflow || 0).toLocaleString()}
-                            </td>
-                            <td className="p-2.5 font-extrabold">
-                              {Number(r.balance || 0).toLocaleString()} ج.م
-                            </td>
+                    <div className="flex flex-wrap items-center gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                      <span className="text-xs font-bold text-slate-700">تصفية الفترة:</span>
+                      <button
+                        type="button"
+                        onClick={() => setTreasuryFilterMode("all")}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                          treasuryFilterMode === "all"
+                            ? "bg-slate-900 text-white"
+                            : "bg-white border border-slate-300 text-slate-700"
+                        }`}
+                      >
+                        كل الحركات
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTreasuryFilterMode("day")}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                          treasuryFilterMode === "day"
+                            ? "bg-emerald-700 text-white"
+                            : "bg-white border border-slate-300 text-slate-700"
+                        }`}
+                      >
+                        يوم محدد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTreasuryFilterMode("range")}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                          treasuryFilterMode === "range"
+                            ? "bg-blue-700 text-white"
+                            : "bg-white border border-slate-300 text-slate-700"
+                        }`}
+                      >
+                        مدة من - إلى
+                      </button>
+
+                      {treasuryFilterMode === "day" && (
+                        <input
+                          type="date"
+                          value={treasuryDateFrom}
+                          onChange={(e) => setTreasuryDateFrom(e.target.value)}
+                          className="px-3 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
+                        />
+                      )}
+
+                      {treasuryFilterMode === "range" && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-bold text-slate-600">من:</span>
+                          <input
+                            type="date"
+                            value={treasuryDateFrom}
+                            onChange={(e) => setTreasuryDateFrom(e.target.value)}
+                            className="px-3 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
+                          />
+                          <span className="text-[11px] font-bold text-slate-600">إلى:</span>
+                          <input
+                            type="date"
+                            value={treasuryDateTo}
+                            onChange={(e) => setTreasuryDateTo(e.target.value)}
+                            className="px-3 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
+                          />
+                        </div>
+                      )}
+
+                      <div className="mr-auto flex items-center gap-3 text-[11px] font-bold">
+                        <span className="text-emerald-700">
+                          إجمالي الوارد: {Number(treasuryStatement.totalInflow || 0).toLocaleString()} ج.م
+                        </span>
+                        <span className="text-red-600">
+                          إجمالي المنصرف: {Number(treasuryStatement.totalOutflow || 0).toLocaleString()} ج.م
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                      <table className="w-full text-xs text-right">
+                        <thead className="bg-slate-100 text-slate-700 font-bold">
+                          <tr>
+                            <th className="p-2.5">التاريخ</th>
+                            <th className="p-2.5">البيان</th>
+                            <th className="p-2.5">وارد</th>
+                            <th className="p-2.5">منصرف</th>
+                            <th className="p-2.5">الرصيد</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {treasuryStatement.rows.map((r, i) => (
+                            <tr key={`${r.id}-${i}`} className={r.id === "TR-OPEN" ? "bg-amber-50/70 font-bold" : ""}>
+                              <td className="p-2.5">{r.date}</td>
+                              <td className="p-2.5 font-medium">{r.description}</td>
+                              <td className="p-2.5 font-bold text-emerald-700">
+                                {Number(r.inflow || 0).toLocaleString()}
+                              </td>
+                              <td className="p-2.5 font-bold text-red-600">
+                                {Number(r.outflow || 0).toLocaleString()}
+                              </td>
+                              <td className="p-2.5 font-extrabold">
+                                {Number(r.balance || 0).toLocaleString()} ج.م
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
+                ) : (
+                  <div className="bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-4 text-center text-xs font-bold text-slate-600">
+                    اضغط على أي كارت خزينة بالأعلى لعرض كشف حسابها عن يوم أو مدة محددة.
+                  </div>
+                )}
 
-                  <div className="pt-2">
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                  <div className="pt-0">
                     <h4 className="text-xs font-extrabold text-slate-800 mb-2">السندات المسجلة (طباعة / تعديل / حذف)</h4>
                     <div className="overflow-x-auto border border-slate-200 rounded-xl">
                       <table className="w-full text-xs text-right">
@@ -6006,7 +6458,7 @@ const App = () => {
                           : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                       }`}
                     >
-                      العملاء وكشف حساب العميل ({customers.length})
+                      أرصدة العملاء ({customers.length})
                     </button>
                     <button
                       type="button"
@@ -6017,7 +6469,29 @@ const App = () => {
                           : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                       }`}
                     >
-                      الموردون وكشف حساب المورد ({suppliers.length})
+                      أرصدة الموردين ({suppliers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAccountsViewMode("statements")}
+                      className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
+                        accountsViewMode === "statements"
+                          ? "bg-indigo-700 text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      كشوفات الحساب
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAccountsViewMode("partners")}
+                      className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
+                        accountsViewMode === "partners"
+                          ? "bg-amber-600 text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      جاري الشركاء ({partners.length})
                     </button>
                     <button
                       type="button"
@@ -6033,6 +6507,7 @@ const App = () => {
                   </div>
                 </div>
 
+                {accountsViewMode !== "statements" && accountsViewMode !== "partners" && (
                 <form
                   onSubmit={handleSaveParty}
                   className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3"
@@ -6159,6 +6634,7 @@ const App = () => {
                     </div>
                   </div>
                 </form>
+                )}
 
                 {accountsViewMode === "customers" && (
                   <>
@@ -6278,7 +6754,7 @@ const App = () => {
                                   <td className="p-2.5 flex flex-wrap items-center gap-1.5">
                                     <button
                                       type="button"
-                                      onClick={() => setStatementCustomerId(c.id)}
+                                      onClick={() => { setStatementCustomerId(c.id); setStatementViewKind("customer"); setAccountsViewMode("statements"); }}
                                       className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold"
                                     >
                                       كشف الحساب
@@ -6313,6 +6789,197 @@ const App = () => {
                       </div>
                     </div>
 
+                  </>
+                )}
+
+                {accountsViewMode === "suppliers" && (
+                  <>
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <h3 className="text-sm font-extrabold text-slate-800">قائمة وأرصدة الموردين (الذمم الدائنة)</h3>
+                          <select
+                            value={supplierCategoryFilter}
+                            onChange={(e) => setSupplierCategoryFilter(e.target.value)}
+                            className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
+                          >
+                            <option value="ALL">كل الموردين</option>
+                            {supplierCategories.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPrintModal({
+                                open: true,
+                                type: "balances_list",
+                                paperSize: "a4",
+                                data: {
+                                  title: `تقرير أرصدة الموردين (${
+                                    supplierCategoryFilter === "ALL" ? "الكل" : supplierCategoryFilter
+                                  })`,
+                                  rows: filteredSuppliersForDisplay,
+                                },
+                              })
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                          >
+                            طباعة أرصدة الموردين
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              exportToExcelCSV(
+                                `suppliers-balances-${todayStr()}`,
+                                ["المورد", "التصنيف", "الهاتف", "الحالة", "رصيد أول المدة", "الرصيد الحالي"],
+                                filteredSuppliersForDisplay.map((s) => [
+                                  s.name,
+                                  s.category || "عام",
+                                  s.phone || "",
+                                  s.archived ? "مؤرشف/موقوف" : "نشط",
+                                  s.openingBalance ?? 0,
+                                  s.balance ?? 0,
+                                ])
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                          >
+                            تصدير Excel
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table className="w-full text-xs text-right">
+                          <thead className="bg-slate-100 text-slate-700 font-bold">
+                            <tr>
+                              <th className="p-2.5">المورد</th>
+                              <th className="p-2.5">التصنيف</th>
+                              <th className="p-2.5">الهاتف</th>
+                              <th className="p-2.5">الحالة</th>
+                              <th className="p-2.5">رصيد المورد</th>
+                              <th className="p-2.5">إجراءات</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {filteredSuppliersForDisplay.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} className="p-4 text-center text-slate-400">
+                                  لا يوجد موردون مسجلون
+                                </td>
+                              </tr>
+                            ) : (
+                              filteredSuppliersForDisplay.map((s) => (
+                                <tr key={s.id} className={s.archived ? "bg-slate-100/80 opacity-75" : ""}>
+                                  <td className="p-2.5 font-bold">
+                                    {s.name}{" "}
+                                    {s.isCustomer && (
+                                      <span className="mr-1 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px]">
+                                        مشترك
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="p-2.5">{s.category || "عام"}</td>
+                                  <td className="p-2.5">{s.phone || "—"}</td>
+                                  <td className="p-2.5">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        s.archived
+                                          ? "bg-amber-100 text-amber-800"
+                                          : "bg-emerald-100 text-emerald-800"
+                                      }`}
+                                    >
+                                      {s.archived ? "مؤرشف / موقوف" : "نشط"}
+                                    </span>
+                                  </td>
+                                  <td className="p-2.5 font-extrabold">{Number(s.balance || 0).toLocaleString()} ج.م</td>
+                                  <td className="p-2.5 flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => { setStatementSupplierId(s.id); setStatementViewKind("supplier"); setAccountsViewMode("statements"); }}
+                                      className="px-2 py-1 rounded-lg bg-blue-50 text-blue-800 font-bold"
+                                    >
+                                      كشف الحساب
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartEditParty("supplier", s)}
+                                      className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold"
+                                    >
+                                      تعديل
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleArchiveParty("supplier", s.id)}
+                                      className="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold"
+                                    >
+                                      {s.archived ? "إلغاء الأرشفة" : "أرشفة"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteParty("supplier", s)}
+                                      className="px-2 py-1 rounded-lg bg-red-50 text-red-700 font-bold"
+                                    >
+                                      حذف
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                  </>
+                )}
+
+                {accountsViewMode === "statements" && (
+                  <div className="space-y-4">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-extrabold text-slate-700 ml-2">نوع الكشف:</span>
+                      <button
+                        type="button"
+                        onClick={() => setStatementViewKind("customer")}
+                        className={`px-4 py-1.5 rounded-xl text-xs font-bold ${
+                          statementViewKind === "customer"
+                            ? "bg-emerald-700 text-white"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        كشف حساب عميل
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStatementViewKind("supplier")}
+                        className={`px-4 py-1.5 rounded-xl text-xs font-bold ${
+                          statementViewKind === "supplier"
+                            ? "bg-blue-700 text-white"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        كشف حساب مورد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStatementViewKind("partner")}
+                        className={`px-4 py-1.5 rounded-xl text-xs font-bold ${
+                          statementViewKind === "partner"
+                            ? "bg-amber-600 text-white"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        كشف حساب شريك
+                      </button>
+                    </div>
+
+                    {statementViewKind === "customer" && (
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-3">
@@ -6462,154 +7129,10 @@ const App = () => {
                         </table>
                       </div>
                     </div>
-                  </>
-                )}
 
-                {accountsViewMode === "suppliers" && (
-                  <>
-                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <h3 className="text-sm font-extrabold text-slate-800">قائمة وأرصدة الموردين (الذمم الدائنة)</h3>
-                          <select
-                            value={supplierCategoryFilter}
-                            onChange={(e) => setSupplierCategoryFilter(e.target.value)}
-                            className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
-                          >
-                            <option value="ALL">كل الموردين</option>
-                            {supplierCategories.map((cat) => (
-                              <option key={cat} value={cat}>
-                                {cat}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                    )}
 
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPrintModal({
-                                open: true,
-                                type: "balances_list",
-                                paperSize: "a4",
-                                data: {
-                                  title: `تقرير أرصدة الموردين (${
-                                    supplierCategoryFilter === "ALL" ? "الكل" : supplierCategoryFilter
-                                  })`,
-                                  rows: filteredSuppliersForDisplay,
-                                },
-                              })
-                            }
-                            className="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-bold"
-                          >
-                            طباعة أرصدة الموردين
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              exportToExcelCSV(
-                                `suppliers-balances-${todayStr()}`,
-                                ["المورد", "التصنيف", "الهاتف", "الحالة", "رصيد أول المدة", "الرصيد الحالي"],
-                                filteredSuppliersForDisplay.map((s) => [
-                                  s.name,
-                                  s.category || "عام",
-                                  s.phone || "",
-                                  s.archived ? "مؤرشف/موقوف" : "نشط",
-                                  s.openingBalance ?? 0,
-                                  s.balance ?? 0,
-                                ])
-                              )
-                            }
-                            className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
-                          >
-                            تصدير Excel
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                        <table className="w-full text-xs text-right">
-                          <thead className="bg-slate-100 text-slate-700 font-bold">
-                            <tr>
-                              <th className="p-2.5">المورد</th>
-                              <th className="p-2.5">التصنيف</th>
-                              <th className="p-2.5">الهاتف</th>
-                              <th className="p-2.5">الحالة</th>
-                              <th className="p-2.5">رصيد المورد</th>
-                              <th className="p-2.5">إجراءات</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {filteredSuppliersForDisplay.length === 0 ? (
-                              <tr>
-                                <td colSpan={6} className="p-4 text-center text-slate-400">
-                                  لا يوجد موردون مسجلون
-                                </td>
-                              </tr>
-                            ) : (
-                              filteredSuppliersForDisplay.map((s) => (
-                                <tr key={s.id} className={s.archived ? "bg-slate-100/80 opacity-75" : ""}>
-                                  <td className="p-2.5 font-bold">
-                                    {s.name}{" "}
-                                    {s.isCustomer && (
-                                      <span className="mr-1 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px]">
-                                        مشترك
-                                      </span>
-                                    )}
-                                  </td>
-                                  <td className="p-2.5">{s.category || "عام"}</td>
-                                  <td className="p-2.5">{s.phone || "—"}</td>
-                                  <td className="p-2.5">
-                                    <span
-                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                        s.archived
-                                          ? "bg-amber-100 text-amber-800"
-                                          : "bg-emerald-100 text-emerald-800"
-                                      }`}
-                                    >
-                                      {s.archived ? "مؤرشف / موقوف" : "نشط"}
-                                    </span>
-                                  </td>
-                                  <td className="p-2.5 font-extrabold">{Number(s.balance || 0).toLocaleString()} ج.م</td>
-                                  <td className="p-2.5 flex flex-wrap items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => setStatementSupplierId(s.id)}
-                                      className="px-2 py-1 rounded-lg bg-blue-50 text-blue-800 font-bold"
-                                    >
-                                      كشف الحساب
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleStartEditParty("supplier", s)}
-                                      className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold"
-                                    >
-                                      تعديل
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleToggleArchiveParty("supplier", s.id)}
-                                      className="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold"
-                                    >
-                                      {s.archived ? "إلغاء الأرشفة" : "أرشفة"}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteParty("supplier", s)}
-                                      className="px-2 py-1 rounded-lg bg-red-50 text-red-700 font-bold"
-                                    >
-                                      حذف
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-
+                    {statementViewKind === "supplier" && (
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-3">
@@ -6759,7 +7282,412 @@ const App = () => {
                         </table>
                       </div>
                     </div>
-                  </>
+
+                    )}
+
+                    {statementViewKind === "partner" && (
+                      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <span className="text-xs font-extrabold text-slate-800">كشف حساب شريك:</span>
+                            <div className="relative flex items-center">
+                              <input
+                                type="text"
+                                value={statementPartnerSearch}
+                                onChange={(e) => {
+                                  const q = e.target.value;
+                                  setStatementPartnerSearch(q);
+                                  const ql = q.trim().toLowerCase();
+                                  const found = partners.filter(
+                                    (p) =>
+                                      (p.name || "").toLowerCase().includes(ql) ||
+                                      (p.phone || "").toLowerCase().includes(ql)
+                                  );
+                                  if (found.length > 0 && !found.some((x) => x.id === statementPartnerId)) {
+                                    setStatementPartnerId(found[0].id);
+                                  }
+                                }}
+                                placeholder="ابحث عن شريك..."
+                                className="px-3 py-2 pl-8 rounded-xl border border-slate-300 text-xs min-w-[180px]"
+                              />
+                              <Icon name="Search" className="w-4 h-4 text-slate-400 absolute left-2.5" />
+                            </div>
+                            <select
+                              value={statementPartnerId || partners[0]?.id || ""}
+                              onChange={(e) => setStatementPartnerId(e.target.value)}
+                              className="px-3 py-2 rounded-xl border border-amber-500 bg-white text-xs font-bold min-w-[220px]"
+                            >
+                              {partners
+                                .filter((p) => {
+                                  const q = statementPartnerSearch.trim().toLowerCase();
+                                  if (!q) return true;
+                                  return (
+                                    (p.name || "").toLowerCase().includes(q) ||
+                                    (p.phone || "").toLowerCase().includes(q)
+                                  );
+                                })
+                                .map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name} ({p.sharePercent || 0}%)
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPrintModal({
+                                  open: true,
+                                  type: "partner_statement",
+                                  paperSize: "a4",
+                                  data: partnerStatementData,
+                                })
+                              }
+                              className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"
+                            >
+                              طباعة كشف الشريك
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                exportToExcelCSV(
+                                  `partner-statement-${partnerStatementData.partner?.name || "partner"}`,
+                                  ["التاريخ", "البيان", "الخزينة / الوسيلة", "مدين (مسحوبات)", "دائن (إيداع/أرباح)", "الرصيد"],
+                                  partnerStatementData.rows.map((r) => [
+                                    r.date,
+                                    r.description,
+                                    r.channel,
+                                    r.debit,
+                                    r.credit,
+                                    r.balance,
+                                  ])
+                                )
+                              }
+                              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                            >
+                              تصدير Excel
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                          <table className="w-full text-xs text-right">
+                            <thead className="bg-slate-100 text-slate-700 font-bold">
+                              <tr>
+                                <th className="p-2.5">التاريخ</th>
+                                <th className="p-2.5">البيان</th>
+                                <th className="p-2.5">الخزينة / الوسيلة</th>
+                                <th className="p-2.5">مدين (مسحوبات)</th>
+                                <th className="p-2.5">دائن (إيداع/أرباح)</th>
+                                <th className="p-2.5">الرصيد</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {partnerStatementData.rows.length === 0 ? (
+                                <tr>
+                                  <td colSpan="6" className="p-4 text-center text-slate-400">
+                                    لا توجد حركات مسجلة لهذا الشريك حتى الآن.
+                                  </td>
+                                </tr>
+                              ) : (
+                                partnerStatementData.rows.map((r, i) => (
+                                  <tr key={`${r.id}-${i}`}>
+                                    <td className="p-2.5">{r.date}</td>
+                                    <td className="p-2.5 font-medium">{r.description}</td>
+                                    <td className="p-2.5">{r.channel}</td>
+                                    <td className="p-2.5 font-bold text-red-600">
+                                      {Number(r.debit || 0).toLocaleString()}
+                                    </td>
+                                    <td className="p-2.5 font-bold text-emerald-700">
+                                      {Number(r.credit || 0).toLocaleString()}
+                                    </td>
+                                    <td className="p-2.5 font-extrabold">
+                                      {Number(r.balance || 0).toLocaleString()} ج.م{' '}
+                                      <span className="text-[10px] font-bold text-slate-500">
+                                        ({Number(r.balance || 0) >= 0 ? "له" : "عليه"})
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {accountsViewMode === "partners" && (
+                  <div className="space-y-6">
+                    <form
+                      onSubmit={handleSavePartner}
+                      className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-extrabold text-slate-900">
+                          {editingPartnerId ? "تعديل بيانات الشريك" : "إضافة شريك جديد إلى حساب جاري الشركاء"}
+                        </h2>
+                        {editingPartnerId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPartnerId(null);
+                              setPartnerForm({ name: "", sharePercent: "", phone: "", openingBalance: 0, notes: "" });
+                            }}
+                            className="px-3 py-1 rounded-xl bg-slate-100 text-xs font-bold"
+                          >
+                            إلغاء التعديل
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                        <input
+                          type="text"
+                          required
+                          value={partnerForm.name}
+                          onChange={(e) => setPartnerForm({ ...partnerForm, name: e.target.value })}
+                          placeholder="اسم الشريك"
+                          className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                        />
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={partnerForm.sharePercent}
+                          onChange={(e) => setPartnerForm({ ...partnerForm, sharePercent: e.target.value })}
+                          placeholder="نسبة المشاركة %"
+                          className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={partnerForm.phone}
+                          onChange={(e) => setPartnerForm({ ...partnerForm, phone: e.target.value })}
+                          placeholder="رقم الهاتف (اختياري)"
+                          className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                        />
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={partnerForm.openingBalance}
+                          onChange={(e) => setPartnerForm({ ...partnerForm, openingBalance: e.target.value })}
+                          placeholder="رصيد أول المدة (+ له / - عليه)"
+                          className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          className="py-2 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold"
+                        >
+                          {editingPartnerId ? "حفظ تعديل الشريك" : "+ إضافة شريك"}
+                        </button>
+                      </div>
+                    </form>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      {partners.length === 0 ? (
+                        <div className="col-span-full bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-6 text-center text-xs font-bold text-slate-500">
+                          لا يوجد شركاء مضافون بعد. أضف أول شريك من النموذج بالأعلى.
+                        </div>
+                      ) : (
+                        partners.map((p) => (
+                          <div key={p.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-sm font-extrabold text-slate-900">{p.name}</span>
+                              <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-bold">
+                                {Number(p.sharePercent || 0)}%
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              هاتف: {p.phone || "—"} | أول المدة: {Number(p.openingBalance || 0).toLocaleString()} ج.م
+                            </div>
+                            <div className={`text-xl font-extrabold ${Number(p.balance || 0) >= 0 ? "text-emerald-700" : "text-red-600"}`}>
+                              {Number(p.balance || 0).toLocaleString()} ج.م{' '}
+                              <span className="text-xs font-bold">
+                                ({Number(p.balance || 0) >= 0 ? "له عند الشركة" : "عليه / مسحوبات"})
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 pt-2 border-t border-slate-100">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setStatementPartnerId(p.id);
+                                  setStatementViewKind("partner");
+                                  setAccountsViewMode("statements");
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[11px] font-bold"
+                              >
+                                كشف حساب
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPartnerId(p.id);
+                                  setPartnerForm({
+                                    name: p.name || "",
+                                    sharePercent: p.sharePercent ?? "",
+                                    phone: p.phone || "",
+                                    openingBalance: Number(p.openingBalance || 0),
+                                    notes: p.notes || "",
+                                  });
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 text-[11px] font-bold"
+                              >
+                                تعديل
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    <form
+                      onSubmit={handleSavePartnerTransaction}
+                      className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3"
+                    >
+                      <h3 className="text-sm font-extrabold text-slate-900">
+                        تسجيل حركة جاري شريك (مسحوبات / إيداع وتمويل / توزيع أرباح)
+                      </h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">الشريك</label>
+                          <select
+                            value={partnerTxForm.partnerId || partners[0]?.id || ""}
+                            onChange={(e) => setPartnerTxForm({ ...partnerTxForm, partnerId: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                          >
+                            {partners.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">نوع الحركة</label>
+                          <select
+                            value={partnerTxForm.type}
+                            onChange={(e) => setPartnerTxForm({ ...partnerTxForm, type: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                          >
+                            <option value="withdrawal">مسحوبات الشريك (تخصم من الخزينة وعليه)</option>
+                            <option value="deposit">إيداع / تمويل من الشريك (تزيد الخزينة وله)</option>
+                            <option value="profit_share">توزيع أرباح للشريك (له بدون خزينة)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">الخزينة / البنك</label>
+                          <select
+                            disabled={partnerTxForm.type === "profit_share"}
+                            value={partnerTxForm.treasuryId || treasuriesList[0]?.id || ""}
+                            onChange={(e) => setPartnerTxForm({ ...partnerTxForm, treasuryId: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold disabled:bg-slate-100"
+                          >
+                            {treasuriesList.map((tr) => (
+                              <option key={tr.id} value={tr.id}>
+                                {TREASURY_KIND_LABELS[tr.kind]} — {tr.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">المبلغ (ج.م)</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            required
+                            value={partnerTxForm.amount}
+                            onChange={(e) => setPartnerTxForm({ ...partnerTxForm, amount: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">التاريخ</label>
+                          <input
+                            type="date"
+                            value={partnerTxForm.date}
+                            onChange={(e) => setPartnerTxForm({ ...partnerTxForm, date: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-3">
+                        <input
+                          type="text"
+                          value={partnerTxForm.notes}
+                          onChange={(e) => setPartnerTxForm({ ...partnerTxForm, notes: e.target.value })}
+                          placeholder="البيان / سبب السحب أو الإيداع..."
+                          className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          className="px-6 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold"
+                        >
+                          حفظ حركة الشريك
+                        </button>
+                      </div>
+                    </form>
+
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+                      <h3 className="text-sm font-extrabold text-slate-900">سجل حركات جاري الشركاء</h3>
+                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table className="w-full text-xs text-right">
+                          <thead className="bg-slate-50 text-slate-700 font-bold">
+                            <tr>
+                              <th className="p-2">رقم الحركة</th>
+                              <th className="p-2">التاريخ</th>
+                              <th className="p-2">الشريك</th>
+                              <th className="p-2">النوع</th>
+                              <th className="p-2">الخزينة</th>
+                              <th className="p-2">المبلغ</th>
+                              <th className="p-2">البيان</th>
+                              <th className="p-2">إجراء</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {partnerTransactions.length === 0 ? (
+                              <tr>
+                                <td colSpan="8" className="p-4 text-center text-slate-400">
+                                  لا توجد حركات شركاء مسجلة بعد.
+                                </td>
+                              </tr>
+                            ) : (
+                              partnerTransactions.map((tx) => (
+                                <tr key={tx.id}>
+                                  <td className="p-2 font-mono font-bold">{tx.id}</td>
+                                  <td className="p-2">{tx.date}</td>
+                                  <td className="p-2 font-bold">{tx.partnerName}</td>
+                                  <td className="p-2">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        tx.type === "withdrawal"
+                                          ? "bg-red-50 text-red-700"
+                                          : "bg-emerald-50 text-emerald-800"
+                                      }`}
+                                    >
+                                      {getPartnerTxTypeLabel(tx.type)}
+                                    </span>
+                                  </td>
+                                  <td className="p-2">{tx.treasuryName}</td>
+                                  <td className="p-2 font-extrabold">{Number(tx.amount || 0).toLocaleString()} ج.م</td>
+                                  <td className="p-2">{tx.notes || "—"}</td>
+                                  <td className="p-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeletePartnerTransaction(tx)}
+                                      className="px-2 py-1 rounded-lg bg-red-50 text-red-700 font-bold"
+                                    >
+                                      حذف
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
                 )}
 
                 {accountsViewMode === "joint" && (
@@ -8037,6 +8965,27 @@ const App = () => {
                           {Number(printModal.data.amount || 0).toLocaleString()} ج.م
                         </span>
                       </div>
+                      {(printModal.data.type === "receipt" ||
+                        printModal.data.type === "customer_payout" ||
+                        printModal.data.type === "payment" ||
+                        printModal.data.type === "supplier_receipt") &&
+                        printModal.data.previousBalance !== null &&
+                        printModal.data.previousBalance !== undefined && (
+                          <>
+                            <div className="border border-black p-2 bg-slate-50">
+                              <span className="font-bold">الرصيد قبل الحركة: </span>
+                              <span className="font-black">
+                                {Number(printModal.data.previousBalance || 0).toLocaleString()} ج.م
+                              </span>
+                            </div>
+                            <div className="border border-black p-2 bg-emerald-50">
+                              <span className="font-bold">الرصيد بعد الحركة: </span>
+                              <span className="font-black">
+                                {Number(printModal.data.newBalance || 0).toLocaleString()} ج.م
+                              </span>
+                            </div>
+                          </>
+                        )}
                       <div className="border border-black p-2 col-span-2 min-h-[48px]">
                         <span className="font-bold">وذلك عن / البيان: </span>
                         <span>{printModal.data.notes || "—"}</span>
@@ -8061,11 +9010,44 @@ const App = () => {
                   </div>
                 )}
 
+                {printModal.type === "partner_statement" && printModal.data && (
+                  <div className="space-y-3">
+                    <div className="flex justify-between font-bold">
+                      <span>كشف حساب الشريك: {printModal.data.partner?.name} ({printModal.data.partner?.sharePercent || 0}%)</span>
+                      <span>الرصيد الحالي: {Number(printModal.data.partner?.balance || 0).toLocaleString()} ج.م ({Number(printModal.data.partner?.balance || 0) >= 0 ? "له" : "عليه"})</span>
+                    </div>
+                    <table className="w-full border-collapse border border-black text-right">
+                      <thead>
+                        <tr className="bg-slate-200">
+                          <th className="border border-black p-1.5">التاريخ</th>
+                          <th className="border border-black p-1.5">البيان</th>
+                          <th className="border border-black p-1.5">الوسيلة</th>
+                          <th className="border border-black p-1.5">مدين (مسحوبات)</th>
+                          <th className="border border-black p-1.5">دائن (إيداع/أرباح)</th>
+                          <th className="border border-black p-1.5">الرصيد</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(printModal.data.rows || []).map((r, idx) => (
+                          <tr key={idx}>
+                            <td className="border border-black p-1.5">{r.date}</td>
+                            <td className="border border-black p-1.5">{r.description}</td>
+                            <td className="border border-black p-1.5">{r.channel}</td>
+                            <td className="border border-black p-1.5">{Number(r.debit || 0).toLocaleString()}</td>
+                            <td className="border border-black p-1.5">{Number(r.credit || 0).toLocaleString()}</td>
+                            <td className="border border-black p-1.5 font-bold">{Number(r.balance || 0).toLocaleString()} ج.م</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
                 {printModal.type === "treasury_statement" && printModal.data && (
                   <div className="space-y-3">
                     <div className="flex justify-between font-bold">
-                      <span>كشف حركة الخزينة: {printModal.data.treasury?.name}</span>
-                      <span>الرصيد الحالي: {Number(printModal.data.treasury?.balance || 0).toLocaleString()} ج.م</span>
+                      <span>كشف حركة الخزينة: {printModal.data.treasury?.name} ({printModal.data.periodLabel || "الكل"})</span>
+                      <span>رصيد نهاية الفترة: {Number(printModal.data.closingBalance ?? printModal.data.treasury?.balance ?? 0).toLocaleString()} ج.م</span>
                     </div>
                     <table className="w-full border-collapse border border-black text-right">
                       <thead>
