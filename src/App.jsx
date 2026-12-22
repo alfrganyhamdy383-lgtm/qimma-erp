@@ -476,6 +476,15 @@ const App = () => {
     kind: "cash",
     openingBalance: 0,
   });
+  const [editingTreasuryId, setEditingTreasuryId] = useState(null);
+  const [editingTreasuryForm, setEditingTreasuryForm] = useState({
+    name: "",
+    kind: "cash",
+    openingBalance: 0,
+  });
+  const [voucherPartySearch, setVoucherPartySearch] = useState("");
+  const [statementCustomerSearch, setStatementCustomerSearch] = useState("");
+  const [statementSupplierSearch, setStatementSupplierSearch] = useState("");
   const [transferForm, setTransferForm] = useState({
     fromId: "cash",
     toId: "bank",
@@ -1498,6 +1507,14 @@ const App = () => {
     showToast(`جاري تعديل الفاتورة رقم ${inv.id}`);
   };
 
+  const getVoucherTypeLabel = (type) => {
+    if (type === "receipt") return "سند تحصيل من عميل";
+    if (type === "customer_payout") return "سند صرف / سحب للعميل (سلفة)";
+    if (type === "payment") return "سند سداد لمورد";
+    if (type === "supplier_receipt") return "سند قبض / استلام من مورد";
+    return "سند صرف مصروف";
+  };
+
   const revertVoucherImpact = (vch, { nextTreasuriesList, nextCustomers, nextSuppliers }) => {
     const updatedTreasuries = nextTreasuriesList.map((t) => ({ ...t }));
     const updatedCustomers = nextCustomers.map((c) => ({ ...c }));
@@ -1509,10 +1526,18 @@ const App = () => {
       if (tr) tr.balance = Number((Number(tr.balance) - amt).toFixed(2));
       const cust = updatedCustomers.find((c) => c.id === vch.partyId);
       if (cust) cust.balance = Number((Number(cust.balance) + amt).toFixed(2));
+    } else if (vch.type === "customer_payout") {
+      if (tr) tr.balance = Number((Number(tr.balance) + amt).toFixed(2));
+      const cust = updatedCustomers.find((c) => c.id === vch.partyId);
+      if (cust) cust.balance = Number((Number(cust.balance) - amt).toFixed(2));
     } else if (vch.type === "payment") {
       if (tr) tr.balance = Number((Number(tr.balance) + amt).toFixed(2));
       const supp = updatedSuppliers.find((s) => s.id === vch.partyId);
       if (supp) supp.balance = Number((Number(supp.balance) + amt).toFixed(2));
+    } else if (vch.type === "supplier_receipt") {
+      if (tr) tr.balance = Number((Number(tr.balance) - amt).toFixed(2));
+      const supp = updatedSuppliers.find((s) => s.id === vch.partyId);
+      if (supp) supp.balance = Number((Number(supp.balance) - amt).toFixed(2));
     } else if (vch.type === "expense") {
       if (tr) tr.balance = Number((Number(tr.balance) + amt).toFixed(2));
     }
@@ -1540,11 +1565,21 @@ const App = () => {
       partyName = cust?.name || vch.partyName || "";
       if (tr) tr.balance = Number((Number(tr.balance) + amt).toFixed(2));
       if (cust) cust.balance = Number((Number(cust.balance) - amt).toFixed(2));
+    } else if (vch.type === "customer_payout") {
+      const cust = updatedCustomers.find((c) => c.id === vch.partyId);
+      partyName = cust?.name || vch.partyName || "";
+      if (tr) tr.balance = Number((Number(tr.balance) - amt).toFixed(2));
+      if (cust) cust.balance = Number((Number(cust.balance) + amt).toFixed(2));
     } else if (vch.type === "payment") {
       const supp = updatedSuppliers.find((s) => s.id === vch.partyId);
       partyName = supp?.name || vch.partyName || "";
       if (tr) tr.balance = Number((Number(tr.balance) - amt).toFixed(2));
       if (supp) supp.balance = Number((Number(supp.balance) - amt).toFixed(2));
+    } else if (vch.type === "supplier_receipt") {
+      const supp = updatedSuppliers.find((s) => s.id === vch.partyId);
+      partyName = supp?.name || vch.partyName || "";
+      if (tr) tr.balance = Number((Number(tr.balance) + amt).toFixed(2));
+      if (supp) supp.balance = Number((Number(supp.balance) + amt).toFixed(2));
     } else {
       const acc = accountsTree.find((a) => a.id === vch.partyId);
       partyName = acc?.name || vch.partyName || "";
@@ -1585,9 +1620,9 @@ const App = () => {
       id: oldVoucher ? oldVoucher.id : `VCH-${Date.now().toString().slice(-6)}`,
       type: voucherForm.type,
       partyType:
-        voucherForm.type === "receipt"
+        voucherForm.type === "receipt" || voucherForm.type === "customer_payout"
           ? "customer"
-          : voucherForm.type === "payment"
+          : voucherForm.type === "payment" || voucherForm.type === "supplier_receipt"
           ? "supplier"
           : "expense",
       partyId: voucherForm.partyId,
@@ -1637,6 +1672,7 @@ const App = () => {
 
   const handleStartEditVoucher = (vch) => {
     setEditingVoucherId(vch.id);
+    setVoucherPartySearch("");
     setVoucherForm({
       type: vch.type,
       partyId: vch.partyId,
@@ -1717,6 +1753,81 @@ const App = () => {
     await persistCloudState({ treasuriesList: nextList });
     setNewTreasuryForm({ name: "", kind: "cash", openingBalance: 0 });
     showToast(`تمت إضافة ${TREASURY_KIND_LABELS[tr.kind]} (${tr.name}) بنجاح.`);
+  };
+
+  const handleStartEditTreasury = (tr) => {
+    setEditingTreasuryId(tr.id);
+    setEditingTreasuryForm({
+      name: tr.name || "",
+      kind: tr.kind || "cash",
+      openingBalance: Number(tr.openingBalance || 0),
+    });
+  };
+
+  const handleUpdateTreasury = async (e) => {
+    e.preventDefault();
+    if (!editingTreasuryId) return;
+    const target = treasuriesList.find((t) => t.id === editingTreasuryId);
+    if (!target) return;
+    const nextName = editingTreasuryForm.name.trim();
+    if (!nextName) {
+      showToast("يرجى إدخال اسم صحيح للخزينة.", "error");
+      return;
+    }
+    const oldOpening = Number(target.openingBalance || 0);
+    const newOpening = Number(editingTreasuryForm.openingBalance || 0);
+    const openingDiff = Number((newOpening - oldOpening).toFixed(2));
+    const nextBalance = Number((Number(target.balance || 0) + openingDiff).toFixed(2));
+
+    const nextList = treasuriesList.map((t) =>
+      t.id === editingTreasuryId
+        ? {
+            ...t,
+            name: nextName,
+            kind: editingTreasuryForm.kind || t.kind || "cash",
+            openingBalance: newOpening,
+            balance: nextBalance,
+          }
+        : t
+    );
+
+    const nextAudit = appendAuditLog(
+      "تعديل خزينة",
+      `تعديل (${target.name}) إلى (${nextName}) — رصيد أول المدة من ${oldOpening.toLocaleString()} إلى ${newOpening.toLocaleString()} ج.م`,
+      newOpening,
+      true
+    );
+
+    setTreasuriesList(nextList);
+    setAuditLogs(nextAudit);
+    await persistCloudState({ treasuriesList: nextList, auditLogs: nextAudit });
+    setEditingTreasuryId(null);
+    showToast("تم تعديل بيانات الخزينة وتحديث الرصيد بنجاح.");
+  };
+
+  const handleRequestDeleteTreasury = (tr) => {
+    if (!tr) return;
+    if (treasuriesList.length <= 1) {
+      showToast("لا يمكن حذف الخزينة الوحيدة في النظام.", "error");
+      return;
+    }
+    const linkedVouchers = vouchers.filter((v) => v.treasury === tr.id).length;
+    const linkedInvoices = invoices.filter((inv) => inv.paymentMethod === tr.id).length;
+    const linkedTransfers = treasuryTransfers.filter(
+      (tf) => tf.fromId === tr.id || tf.toId === tr.id
+    ).length;
+    if (linkedVouchers > 0 || linkedInvoices > 0 || linkedTransfers > 0) {
+      showToast(
+        `لا يمكن حذف (${tr.name}) لوجود حركات مرتبطة بها (${linkedVouchers} سند، ${linkedInvoices} فاتورة، ${linkedTransfers} تحويل).`,
+        "error"
+      );
+      return;
+    }
+    setDeleteConfirm({
+      kind: "treasury",
+      id: tr.id,
+      label: `${TREASURY_KIND_LABELS[tr.kind] || "الخزينة"} (${tr.name})`,
+    });
   };
 
   const handleTreasuryTransfer = async (e) => {
@@ -2367,6 +2478,30 @@ const App = () => {
         auditLogs: nextAudit,
       });
       showToast("تم حذف عملية الإنتاج وعكس أثرها وحفظها في سجل المحذوفات.", "warning");
+    } else if (kind === "treasury") {
+      const targetTr = treasuriesList.find((t) => t.id === id);
+      if (!targetTr) return;
+      if (treasuriesList.length <= 1) {
+        showToast("لا يمكن حذف الخزينة الوحيدة في النظام.", "error");
+        return;
+      }
+      const nextList = treasuriesList.filter((t) => t.id !== id);
+      const fallbackId = nextList[0]?.id || "";
+      const nextAudit = appendAuditLog(
+        "حذف خزينة",
+        `تم حذف ${TREASURY_KIND_LABELS[targetTr.kind] || "خزينة"} (${targetTr.name}) بدون حركات مرتبطة`,
+        Number(targetTr.balance || 0),
+        true
+      );
+      setTreasuriesList(nextList);
+      setAuditLogs(nextAudit);
+      if (selectedTreasuryId === id) setSelectedTreasuryId(fallbackId);
+      if (voucherForm.treasury === id) {
+        setVoucherForm((prev) => ({ ...prev, treasury: fallbackId }));
+      }
+      if (editingTreasuryId === id) setEditingTreasuryId(null);
+      await persistCloudState({ treasuriesList: nextList, auditLogs: nextAudit });
+      showToast(`تم حذف (${targetTr.name}) بنجاح.`, "warning");
     }
   };
 
@@ -2938,17 +3073,36 @@ const App = () => {
       .filter((v) => v.partyType === partyType && v.partyId === party.id)
       .map((v) => {
         const channelLabel = formatTreasuryLabel(v.treasury);
+        const amt = Number(v.amount || 0);
+        const isCustomerPayout = v.type === "customer_payout";
+        const isSupplierReceipt = v.type === "supplier_receipt";
+        const debit =
+          partyType === "customer"
+            ? isCustomerPayout
+              ? amt
+              : 0
+            : isSupplierReceipt
+            ? 0
+            : amt;
+        const credit =
+          partyType === "customer"
+            ? isCustomerPayout
+              ? 0
+              : amt
+            : isSupplierReceipt
+            ? amt
+            : 0;
         return {
           id: v.id,
           rowType: "voucher",
           date: v.date,
           time: v.time || "00:00:00",
-          description: `${v.type === "receipt" ? "سند تحصيل" : "سند سداد"} رقم ${v.id}${
+          description: `${getVoucherTypeLabel(v.type)} رقم ${v.id}${
             v.notes ? ` - ${v.notes}` : ""
           }`,
           paymentChannel: channelLabel,
-          debit: partyType === "customer" ? 0 : Number(v.amount || 0),
-          credit: partyType === "customer" ? Number(v.amount || 0) : 0,
+          debit,
+          credit,
           lineItems: [],
         };
       });
@@ -3055,14 +3209,12 @@ const App = () => {
       .filter((v) => v.treasury === tr.id)
       .forEach((v) => {
         const amt = Number(v.amount || 0);
-        const isIn = v.type === "receipt";
+        const isIn = v.type === "receipt" || v.type === "supplier_receipt";
         items.push({
           id: v.id,
           date: v.date,
           time: v.time || "00:00:00",
-          description: `${
-            v.type === "receipt" ? "سند تحصيل" : v.type === "payment" ? "سند سداد" : "مصروف"
-          } ${v.id} - ${v.partyName} ${v.notes ? `(${v.notes})` : ""}`,
+          description: `${getVoucherTypeLabel(v.type)} ${v.id} - ${v.partyName} ${v.notes ? `(${v.notes})` : ""}`,
           inflow: isIn ? amt : 0,
           outflow: !isIn ? amt : 0,
         });
@@ -5113,9 +5265,93 @@ const App = () => {
                       <div className="text-2xl font-extrabold text-emerald-700 mt-1">
                         {Number(tr.balance || 0).toLocaleString()} ج.م
                       </div>
+                      <div className="flex items-center gap-1.5 mt-3 pt-2 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleStartEditTreasury(tr);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold"
+                        >
+                          تعديل / رصيد أول المدة
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRequestDeleteTreasury(tr);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-bold"
+                        >
+                          حذف
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
+
+                {editingTreasuryId && (
+                  <form
+                    onSubmit={handleUpdateTreasury}
+                    className="bg-amber-50 rounded-2xl border border-amber-300 p-4 shadow-sm grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
+                  >
+                    <div>
+                      <label className="block text-xs font-bold text-amber-900 mb-1">نوع الخزينة / الحساب</label>
+                      <select
+                        value={editingTreasuryForm.kind}
+                        onChange={(e) =>
+                          setEditingTreasuryForm({ ...editingTreasuryForm, kind: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-semibold"
+                      >
+                        <option value="cash">خزينة نقدية</option>
+                        <option value="bank">حساب بنك</option>
+                        <option value="wallet">محفظة إلكترونية</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-amber-900 mb-1">مسمى الخزينة الجديد</label>
+                      <input
+                        type="text"
+                        required
+                        value={editingTreasuryForm.name}
+                        onChange={(e) =>
+                          setEditingTreasuryForm({ ...editingTreasuryForm, name: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-amber-900 mb-1">رصيد أول المدة (ج.م)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={editingTreasuryForm.openingBalance}
+                        onChange={(e) =>
+                          setEditingTreasuryForm({
+                            ...editingTreasuryForm,
+                            openingBalance: e.target.value,
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-bold"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="py-2 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold"
+                    >
+                      حفظ التعديل
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingTreasuryId(null)}
+                      className="py-2 px-4 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold"
+                    >
+                      إلغاء
+                    </button>
+                  </form>
+                )}
 
                 <form
                   onSubmit={handleAddTreasury}
@@ -5245,7 +5481,7 @@ const App = () => {
                     <h2 className="text-base font-extrabold text-slate-900">
                       {editingVoucherId
                         ? `تعديل السند رقم ${editingVoucherId}`
-                        : "تسجيل سند تحصيل عميل / سداد مورد / مصروف (بما فيه مصروفات توريد الألبان)"}
+                        : "تسجيل سند تحصيل / صرف للعميل (سلفة) / سداد لمورد / قبض من مورد / مصروف"}
                     </h2>
                     {editingVoucherId && (
                       <button
@@ -5261,7 +5497,7 @@ const App = () => {
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">نوع الحركة</label>
                       <select
@@ -5270,19 +5506,66 @@ const App = () => {
                           const nextType = e.target.value;
                           const firstActiveAcc = accountsTree.find((a) => a.active !== false);
                           const defaultParty =
-                            nextType === "receipt"
+                            nextType === "receipt" || nextType === "customer_payout"
                               ? activeCustomers[0]?.id || ""
-                              : nextType === "payment"
+                              : nextType === "payment" || nextType === "supplier_receipt"
                               ? activeSuppliers[0]?.id || ""
                               : firstActiveAcc?.id || "";
+                          setVoucherPartySearch("");
                           setVoucherForm({ ...voucherForm, type: nextType, partyId: defaultParty });
                         }}
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
                       >
                         <option value="receipt">تحصيل من عميل</option>
+                        <option value="customer_payout">صرف نقدية / سحب للعميل (سلفة)</option>
                         <option value="payment">سداد لمورد</option>
+                        <option value="supplier_receipt">قبض / استلام نقدية من مورد</option>
                         <option value="expense">مصروف (توريد ألبان / صناعي / بيعي / إداري)</option>
                       </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        بحث سريع عن{" "}
+                        {voucherForm.type === "receipt" || voucherForm.type === "customer_payout"
+                          ? "العميل"
+                          : voucherForm.type === "payment" || voucherForm.type === "supplier_receipt"
+                          ? "المورد"
+                          : "البند"}
+                      </label>
+                      <div className="relative flex items-center">
+                        <input
+                          type="text"
+                          value={voucherPartySearch}
+                          onChange={(e) => {
+                            const q = e.target.value;
+                            setVoucherPartySearch(q);
+                            const ql = q.trim().toLowerCase();
+                            if (voucherForm.type === "receipt" || voucherForm.type === "customer_payout") {
+                              const found = activeCustomers.filter(
+                                (c) =>
+                                  (c.name || "").toLowerCase().includes(ql) ||
+                                  (c.phone || "").toLowerCase().includes(ql)
+                              );
+                              if (found.length > 0 && !found.some((x) => x.id === voucherForm.partyId)) {
+                                setVoucherForm((prev) => ({ ...prev, partyId: found[0].id }));
+                              }
+                            } else if (voucherForm.type === "payment" || voucherForm.type === "supplier_receipt") {
+                              const found = activeSuppliers.filter(
+                                (s) =>
+                                  (s.name || "").toLowerCase().includes(ql) ||
+                                  (s.phone || "").toLowerCase().includes(ql)
+                              );
+                              if (found.length > 0 && !found.some((x) => x.id === voucherForm.partyId)) {
+                                setVoucherForm((prev) => ({ ...prev, partyId: found[0].id }));
+                              }
+                            }
+                          }}
+                          placeholder="اكتب الاسم أو الهاتف..."
+                          className="w-full px-3 py-2 pl-8 rounded-xl border border-slate-300 text-xs"
+                        />
+                        <Icon name="Search" className="w-4 h-4 text-slate-400 absolute left-2.5" />
+                      </div>
                     </div>
 
                     <div>
@@ -5290,23 +5573,50 @@ const App = () => {
                       <select
                         value={voucherForm.partyId}
                         onChange={(e) => setVoucherForm({ ...voucherForm, partyId: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                        className="w-full px-3 py-2 rounded-xl border border-emerald-500 bg-white text-xs font-semibold"
                       >
-                        {voucherForm.type === "receipt" &&
-                          activeCustomers.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        {voucherForm.type === "payment" &&
-                          activeSuppliers.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name}
-                            </option>
-                          ))}
+                        {(voucherForm.type === "receipt" || voucherForm.type === "customer_payout") &&
+                          activeCustomers
+                            .filter((c) => {
+                              const q = voucherPartySearch.trim().toLowerCase();
+                              if (!q) return true;
+                              return (
+                                (c.name || "").toLowerCase().includes(q) ||
+                                (c.phone || "").toLowerCase().includes(q)
+                              );
+                            })
+                            .map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} (رصيد: {Number(c.balance || 0).toLocaleString()} ج.م)
+                              </option>
+                            ))}
+                        {(voucherForm.type === "payment" || voucherForm.type === "supplier_receipt") &&
+                          activeSuppliers
+                            .filter((s) => {
+                              const q = voucherPartySearch.trim().toLowerCase();
+                              if (!q) return true;
+                              return (
+                                (s.name || "").toLowerCase().includes(q) ||
+                                (s.phone || "").toLowerCase().includes(q)
+                              );
+                            })
+                            .map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name} (رصيد: {Number(s.balance || 0).toLocaleString()} ج.م)
+                              </option>
+                            ))}
                         {voucherForm.type === "expense" &&
                           accountsTree
-                            .filter((a) => a.active !== false)
+                            .filter((a) => {
+                              if (a.active === false) return false;
+                              const q = voucherPartySearch.trim().toLowerCase();
+                              if (!q) return true;
+                              return (
+                                (a.name || "").toLowerCase().includes(q) ||
+                                (a.type || "").toLowerCase().includes(q) ||
+                                (a.id || "").toLowerCase().includes(q)
+                              );
+                            })
                             .map((a) => (
                               <option key={a.id} value={a.id}>
                                 [{a.type}] {a.name}
@@ -5601,12 +5911,13 @@ const App = () => {
                   </div>
 
                   <div className="pt-2">
-                    <h4 className="text-xs font-extrabold text-slate-800 mb-2">السندات المسجلة (تعديل / حذف)</h4>
+                    <h4 className="text-xs font-extrabold text-slate-800 mb-2">السندات المسجلة (طباعة / تعديل / حذف)</h4>
                     <div className="overflow-x-auto border border-slate-200 rounded-xl">
                       <table className="w-full text-xs text-right">
                         <thead className="bg-slate-50 text-slate-700 font-bold">
                           <tr>
                             <th className="p-2">رقم السند</th>
+                            <th className="p-2">النوع</th>
                             <th className="p-2">التاريخ</th>
                             <th className="p-2">الطرف / البند</th>
                             <th className="p-2">الخزينة</th>
@@ -5618,11 +5929,39 @@ const App = () => {
                           {vouchers.map((v) => (
                             <tr key={v.id}>
                               <td className="p-2 font-bold">{v.id}</td>
+                              <td className="p-2">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    v.type === "receipt" || v.type === "supplier_receipt"
+                                      ? "bg-emerald-50 text-emerald-800"
+                                      : v.type === "customer_payout"
+                                      ? "bg-amber-50 text-amber-800"
+                                      : "bg-red-50 text-red-700"
+                                  }`}
+                                >
+                                  {getVoucherTypeLabel(v.type)}
+                                </span>
+                              </td>
                               <td className="p-2">{v.date}</td>
                               <td className="p-2">{v.partyName}</td>
                               <td className="p-2">{formatTreasuryLabel(v.treasury)}</td>
                               <td className="p-2 font-extrabold">{Number(v.amount || 0).toLocaleString()} ج.م</td>
                               <td className="p-2 flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPrintModal({
+                                      open: true,
+                                      type: "voucher",
+                                      paperSize: "a4",
+                                      data: v,
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold flex items-center gap-1"
+                                >
+                                  <Icon name="Printer" className="w-3.5 h-3.5" />
+                                  <span>طباعة</span>
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => handleStartEditVoucher(v)}
@@ -5978,16 +6317,47 @@ const App = () => {
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-3">
                           <span className="text-xs font-extrabold text-slate-800">كشف حساب عميل مستقل:</span>
+                          <div className="relative flex items-center">
+                            <input
+                              type="text"
+                              value={statementCustomerSearch}
+                              onChange={(e) => {
+                                const q = e.target.value;
+                                setStatementCustomerSearch(q);
+                                const ql = q.trim().toLowerCase();
+                                const found = customers.filter(
+                                  (p) =>
+                                    (p.name || "").toLowerCase().includes(ql) ||
+                                    (p.phone || "").toLowerCase().includes(ql)
+                                );
+                                if (found.length > 0 && !found.some((x) => x.id === statementCustomerId)) {
+                                  setStatementCustomerId(found[0].id);
+                                }
+                              }}
+                              placeholder="ابحث عن عميل بالاسم أو الهاتف..."
+                              className="px-3 py-2 pl-8 rounded-xl border border-slate-300 text-xs min-w-[200px]"
+                            />
+                            <Icon name="Search" className="w-4 h-4 text-slate-400 absolute left-2.5" />
+                          </div>
                           <select
                             value={statementCustomerId}
                             onChange={(e) => setStatementCustomerId(e.target.value)}
-                            className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold min-w-[240px]"
+                            className="px-3 py-2 rounded-xl border border-emerald-500 bg-white text-xs font-bold min-w-[240px]"
                           >
-                            {customers.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name} {p.archived ? "(مؤرشف)" : ""}
-                              </option>
-                            ))}
+                            {customers
+                              .filter((p) => {
+                                const q = statementCustomerSearch.trim().toLowerCase();
+                                if (!q) return true;
+                                return (
+                                  (p.name || "").toLowerCase().includes(q) ||
+                                  (p.phone || "").toLowerCase().includes(q)
+                                );
+                              })
+                              .map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} {p.archived ? "(مؤرشف)" : ""}
+                                </option>
+                              ))}
                           </select>
                         </div>
 
@@ -6244,16 +6614,47 @@ const App = () => {
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-3">
                           <span className="text-xs font-extrabold text-slate-800">كشف حساب مورد مستقل:</span>
+                          <div className="relative flex items-center">
+                            <input
+                              type="text"
+                              value={statementSupplierSearch}
+                              onChange={(e) => {
+                                const q = e.target.value;
+                                setStatementSupplierSearch(q);
+                                const ql = q.trim().toLowerCase();
+                                const found = suppliers.filter(
+                                  (p) =>
+                                    (p.name || "").toLowerCase().includes(ql) ||
+                                    (p.phone || "").toLowerCase().includes(ql)
+                                );
+                                if (found.length > 0 && !found.some((x) => x.id === statementSupplierId)) {
+                                  setStatementSupplierId(found[0].id);
+                                }
+                              }}
+                              placeholder="ابحث عن مورد بالاسم أو الهاتف..."
+                              className="px-3 py-2 pl-8 rounded-xl border border-slate-300 text-xs min-w-[200px]"
+                            />
+                            <Icon name="Search" className="w-4 h-4 text-slate-400 absolute left-2.5" />
+                          </div>
                           <select
                             value={statementSupplierId}
                             onChange={(e) => setStatementSupplierId(e.target.value)}
-                            className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold min-w-[240px]"
+                            className="px-3 py-2 rounded-xl border border-emerald-500 bg-white text-xs font-bold min-w-[240px]"
                           >
-                            {suppliers.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name} {p.archived ? "(مؤرشف)" : ""}
-                              </option>
-                            ))}
+                            {suppliers
+                              .filter((p) => {
+                                const q = statementSupplierSearch.trim().toLowerCase();
+                                if (!q) return true;
+                                return (
+                                  (p.name || "").toLowerCase().includes(q) ||
+                                  (p.phone || "").toLowerCase().includes(q)
+                                );
+                              })
+                              .map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} {p.archived ? "(مؤرشف)" : ""}
+                                </option>
+                              ))}
                           </select>
                         </div>
 
@@ -7596,6 +7997,67 @@ const App = () => {
                         })}
                       </tbody>
                     </table>
+                  </div>
+                )}
+
+                {printModal.type === "voucher" && printModal.data && (
+                  <div className="space-y-4">
+                    <div className="text-center border-b border-black pb-2">
+                      <span className="inline-block px-5 py-1 border-2 border-black rounded text-sm font-black">
+                        {getVoucherTypeLabel(printModal.data.type)}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="border border-black p-2">
+                        <span className="font-bold">رقم السند: </span>
+                        <span className="font-mono font-bold">{printModal.data.id}</span>
+                      </div>
+                      <div className="border border-black p-2">
+                        <span className="font-bold">التاريخ والوقت: </span>
+                        <span>
+                          {printModal.data.date} {printModal.data.time ? `— ${printModal.data.time}` : ""}
+                        </span>
+                      </div>
+                      <div className="border border-black p-2 col-span-2">
+                        <span className="font-bold">
+                          {printModal.data.type === "receipt" || printModal.data.type === "supplier_receipt"
+                            ? "استلمنا من السيد / السادة: "
+                            : "صرفنا إلى السيد / السادة (البند): "}
+                        </span>
+                        <span className="font-black">{printModal.data.partyName}</span>
+                      </div>
+                      <div className="border border-black p-2">
+                        <span className="font-bold">الخزينة / الحساب: </span>
+                        <span>{formatTreasuryLabel(printModal.data.treasury)}</span>
+                      </div>
+                      <div className="border border-black p-2 bg-slate-100">
+                        <span className="font-bold">المبلغ: </span>
+                        <span className="text-base font-black">
+                          {Number(printModal.data.amount || 0).toLocaleString()} ج.م
+                        </span>
+                      </div>
+                      <div className="border border-black p-2 col-span-2 min-h-[48px]">
+                        <span className="font-bold">وذلك عن / البيان: </span>
+                        <span>{printModal.data.notes || "—"}</span>
+                      </div>
+                      <div className="border border-black p-2 col-span-2 text-[11px]">
+                        <span className="font-bold">المسجل بواسطة: </span>
+                        <span>{printModal.data.createdBy || "—"}</span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-4 pt-8 text-center text-[11px] font-bold">
+                      <div>
+                        <div className="border-t border-black pt-1">توقيع المستلم</div>
+                      </div>
+                      <div>
+                        <div className="border-t border-black pt-1">أمين الخزينة</div>
+                      </div>
+                      <div>
+                        <div className="border-t border-black pt-1">المدير المالي</div>
+                      </div>
+                    </div>
                   </div>
                 )}
 
