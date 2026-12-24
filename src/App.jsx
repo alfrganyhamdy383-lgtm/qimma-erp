@@ -215,6 +215,28 @@ const WAREHOUSE_LABELS = {
   commercial_store: "مخزن التجاري",
 };
 
+const INITIAL_WAREHOUSES = [
+  { id: "raw_store", name: "مخزن الخامات", code: "WH-01", notes: "مخزن المواد الخام والألبان" },
+  { id: "semi_store", name: "مخزن الإنتاج / النصف مصنع", code: "WH-02", notes: "مخزن التشغيل ونصف المصنع" },
+  { id: "finished_store", name: "مخزن التام", code: "WH-03", notes: "مخزن المنتجات النهائية" },
+  { id: "commercial_store", name: "مخزن التجاري", code: "WH-04", notes: "مخزن الأصناف التجارية" },
+];
+
+const AUDIT_RETENTION_DAYS = 20;
+const getAuditCutoffDateStr = () => {
+  const d = new Date();
+  d.setDate(d.getDate() - (AUDIT_RETENTION_DAYS - 1));
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+};
+const pruneAuditLogsToLast20Days = (logs = []) => {
+  if (!Array.isArray(logs)) return [];
+  const cutoff = getAuditCutoffDateStr();
+  return logs.filter((entry) => entry && entry.date && entry.date >= cutoff);
+};
+
 const DEFAULT_MEASUREMENT_UNITS = [
   "كجم",
   "لتر",
@@ -415,8 +437,23 @@ const App = () => {
     price: 0,
     minStock: 0,
     reason: "",
+    adjustmentType: "adjustment",
   });
   const [showArchivedItems, setShowArchivedItems] = useState(false);
+  const [warehouses, setWarehouses] = useState(INITIAL_WAREHOUSES);
+  const [newWarehouseForm, setNewWarehouseForm] = useState({ name: "", code: "", notes: "" });
+  const [editingWarehouseId, setEditingWarehouseId] = useState(null);
+  const [expandedWarehouseId, setExpandedWarehouseId] = useState("ALL");
+  const [inventorySubTab, setInventorySubTab] = useState("items");
+  const [stockCardItemId, setStockCardItemId] = useState("");
+  const [stockCardSearch, setStockCardSearch] = useState("");
+  const [stockCardDateFrom, setStockCardDateFrom] = useState("");
+  const [stockCardDateTo, setStockCardDateTo] = useState("");
+  const [showExpenseTreePanel, setShowExpenseTreePanel] = useState(false);
+  const [invoiceProductSearch, setInvoiceProductSearch] = useState("");
+  const [editingInvoiceItemIdx, setEditingInvoiceItemIdx] = useState(null);
+  const [statementJointKey, setStatementJointKey] = useState("");
+  const [statementJointSearch, setStatementJointSearch] = useState("");
 
   const [partners, setPartners] = useState([]);
   const [partnerTransactions, setPartnerTransactions] = useState([]);
@@ -426,6 +463,7 @@ const App = () => {
     users,
     finishedGoods,
     rawMaterials,
+    warehouses,
     customers,
     suppliers,
     accountsTree,
@@ -459,7 +497,7 @@ const App = () => {
   // نماذج الفواتير: الوضع الافتراضي لطريقة السداد دائماً «آجل» ("credit")
   const [invoiceCustomerCategory, setInvoiceCustomerCategory] = useState("ALL");
   const [invoicePartySearch, setInvoicePartySearch] = useState("");
-  const [invoiceSalesStoreSource, setInvoiceSalesStoreSource] = useState("finished_all");
+  const [invoiceSalesStoreSource, setInvoiceSalesStoreSource] = useState("ALL");
   const [invoiceForm, setInvoiceForm] = useState({
     editingId: null,
     kind: "sale",
@@ -641,6 +679,7 @@ const App = () => {
         if (Array.isArray(data.users) && data.users.length) setUsers(data.users);
         if (Array.isArray(data.finishedGoods)) setFinishedGoods(data.finishedGoods);
         if (Array.isArray(data.rawMaterials)) setRawMaterials(data.rawMaterials);
+        if (Array.isArray(data.warehouses) && data.warehouses.length) setWarehouses(data.warehouses);
         if (Array.isArray(data.customers)) setCustomers(data.customers);
         if (Array.isArray(data.suppliers)) setSuppliers(data.suppliers);
         if (Array.isArray(data.accountsTree) && data.accountsTree.length) setAccountsTree(data.accountsTree);
@@ -653,7 +692,7 @@ const App = () => {
         if (Array.isArray(data.productionLogs)) setProductionLogs(data.productionLogs);
         if (Array.isArray(data.stockAdjustments)) setStockAdjustments(data.stockAdjustments);
         if (Array.isArray(data.nettingEntries)) setNettingEntries(data.nettingEntries);
-        if (Array.isArray(data.auditLogs)) setAuditLogs(data.auditLogs);
+        if (Array.isArray(data.auditLogs)) setAuditLogs(pruneAuditLogsToLast20Days(data.auditLogs));
         if (Array.isArray(data.deletedRecords)) setDeletedRecords(data.deletedRecords);
         if (Array.isArray(data.measurementUnits) && data.measurementUnits.length) {
           setMeasurementUnits(data.measurementUnits);
@@ -700,56 +739,7 @@ const App = () => {
       amount: Number(amount) || 0,
       flagged,
     };
-    return [entry, ...baseLogs];
-  };
-
-  const handleResetSystemToZero = async () => {
-    if (!isExecutiveManager) {
-      showToast("هذه الصلاحية متاحة للمدير العام والمدير المالي فقط.", "error");
-      return;
-    }
-    if (!window.confirm("هل أنت متأكد من تصفير كافة الأرصدة ومسح جميع العمليات لبدء الإدخال الفعلي من الصفر؟")) {
-      return;
-    }
-    const zeroState = {
-      users,
-      finishedGoods: [],
-      rawMaterials: [],
-      customers: [],
-      suppliers: [],
-      accountsTree: INITIAL_ACCOUNTS_TREE,
-      treasuriesList: INITIAL_TREASURIES_LIST,
-      invoices: [],
-      vouchers: [],
-      treasuryTransfers: [],
-      productionLogs: [],
-      stockAdjustments: [],
-      nettingEntries: [],
-      auditLogs: [],
-      deletedRecords: [],
-      partyProductPrices: {},
-      measurementUnits: DEFAULT_MEASUREMENT_UNITS,
-      balanceSheetConfig: INITIAL_BALANCE_SHEET_CONFIG,
-    };
-    setFinishedGoods([]);
-    setRawMaterials([]);
-    setCustomers([]);
-    setSuppliers([]);
-    setAccountsTree(INITIAL_ACCOUNTS_TREE);
-    setTreasuriesList(INITIAL_TREASURIES_LIST);
-    setInvoices([]);
-    setVouchers([]);
-    setTreasuryTransfers([]);
-    setProductionLogs([]);
-    setStockAdjustments([]);
-    setNettingEntries([]);
-    setAuditLogs([]);
-    setDeletedRecords([]);
-    setPartyProductPrices({});
-    setMeasurementUnits(DEFAULT_MEASUREMENT_UNITS);
-    setBalanceSheetConfig(INITIAL_BALANCE_SHEET_CONFIG);
-    await persistCloudState(zeroState, true);
-    showToast("تم تصفير النظام بالكامل ومسح جميع العمليات بنجاح.");
+    return pruneAuditLogsToLast20Days([entry, ...baseLogs]);
   };
 
   const handleExportBackup = () => {
@@ -795,6 +785,7 @@ const App = () => {
         users: Array.isArray(d.users) && d.users.length ? d.users : INITIAL_USERS,
         finishedGoods: Array.isArray(d.finishedGoods) ? d.finishedGoods : [],
         rawMaterials: Array.isArray(d.rawMaterials) ? d.rawMaterials : [],
+        warehouses: Array.isArray(d.warehouses) && d.warehouses.length ? d.warehouses : INITIAL_WAREHOUSES,
         customers: Array.isArray(d.customers) ? d.customers : [],
         suppliers: Array.isArray(d.suppliers) ? d.suppliers : [],
         accountsTree: Array.isArray(d.accountsTree) && d.accountsTree.length ? d.accountsTree : INITIAL_ACCOUNTS_TREE,
@@ -808,7 +799,7 @@ const App = () => {
         productionLogs: Array.isArray(d.productionLogs) ? d.productionLogs : [],
         stockAdjustments: Array.isArray(d.stockAdjustments) ? d.stockAdjustments : [],
         nettingEntries: Array.isArray(d.nettingEntries) ? d.nettingEntries : [],
-        auditLogs: Array.isArray(d.auditLogs) ? d.auditLogs : [],
+        auditLogs: pruneAuditLogsToLast20Days(Array.isArray(d.auditLogs) ? d.auditLogs : []),
         deletedRecords: Array.isArray(d.deletedRecords) ? d.deletedRecords : [],
         measurementUnits:
           Array.isArray(d.measurementUnits) && d.measurementUnits.length
@@ -825,6 +816,7 @@ const App = () => {
       setUsers(nextState.users);
       setFinishedGoods(nextState.finishedGoods);
       setRawMaterials(nextState.rawMaterials);
+      setWarehouses(nextState.warehouses);
       setCustomers(nextState.customers);
       setSuppliers(nextState.suppliers);
       setAccountsTree(nextState.accountsTree);
@@ -1102,33 +1094,24 @@ const App = () => {
     return Array.from(set);
   }, [suppliers]);
 
+  const getWarehouseName = (whId) => {
+    const found = warehouses.find((w) => w.id === whId);
+    if (found) return found.name;
+    return WAREHOUSE_LABELS[whId] || whId || "—";
+  };
+
   const getCatalogForKind = (kind) => {
+    // إظهار منتجات جميع المخازن بلا استثناء في جميع الفواتير (مبيعات ومشتريات ومرتجعات)
+    const activeAll = allInventoryItems.filter((it) => !it.archived);
     if (kind === "sale" || kind === "sale_return") {
-      if (invoiceSalesStoreSource === "raw_store") {
-        return rawMaterials.filter(
-          (r) => !r.archived && (r.warehouse || getDefaultWarehouseForType(r.itemType || "raw")) === "raw_store"
+      if (invoiceSalesStoreSource && invoiceSalesStoreSource !== "ALL" && invoiceSalesStoreSource !== "finished_all") {
+        return activeAll.filter(
+          (it) => (it.warehouse || getDefaultWarehouseForType(it.itemType || "finished")) === invoiceSalesStoreSource
         );
       }
-      if (invoiceSalesStoreSource === "semi_store") {
-        return allInventoryItems.filter(
-          (it) => !it.archived && it.itemType === "semi_finished"
-        );
-      }
-      if (invoiceSalesStoreSource === "commercial_store") {
-        return allInventoryItems.filter(
-          (it) => !it.archived && it.itemType === "commercial"
-        );
-      }
-      if (invoiceSalesStoreSource === "finished_store") {
-        return finishedGoods.filter(
-          (f) => !f.archived && (f.itemType || "finished") === "finished"
-        );
-      }
-      return finishedGoods.filter((f) => !f.archived);
+      return activeAll;
     }
-    return allInventoryItems.filter(
-      (it) => !it.archived && (it.itemType === "raw" || it.itemType === "commercial")
-    );
+    return activeAll;
   };
 
   const getPartyListForKind = (kind) => {
@@ -1165,10 +1148,21 @@ const App = () => {
   };
 
   const handleAddItemToInvoice = () => {
-    const catalog = getCatalogForKind(invoiceForm.kind);
-    const prod = catalog.find((p) => p.id === invoiceForm.selectedProductId) || catalog[0];
+    const allCatalog = getCatalogForKind(invoiceForm.kind);
+    const pq = invoiceProductSearch.trim().toLowerCase();
+    const filteredCatalog = pq
+      ? allCatalog.filter(
+          (p) =>
+            (p.name || "").toLowerCase().includes(pq) ||
+            getWarehouseName(p.warehouse).toLowerCase().includes(pq)
+        )
+      : allCatalog;
+    const prod =
+      allCatalog.find((p) => p.id === invoiceForm.selectedProductId) ||
+      filteredCatalog[0] ||
+      allCatalog[0];
     if (!prod) {
-      showToast("لا توجد أصناف متاحة في المخزن المحدد.", "error");
+      showToast("لا توجد أصناف مطابقة متاحة في المخازن.", "error");
       return;
     }
 
@@ -1182,44 +1176,60 @@ const App = () => {
         : suggested;
     const total = Number((qty * price).toFixed(2));
     const unitCost = Number(prod.unitCost ?? prod.price ?? 0);
-    const sourceStore =
-      invoiceForm.kind === "sale" || invoiceForm.kind === "sale_return"
-        ? prod._store === "raw"
-          ? "raw"
-          : "finished"
-        : "raw";
+    const sourceStore = prod._store === "raw" ? "raw" : "finished";
+    const warehouseId = prod.warehouse || getDefaultWarehouseForType(prod.itemType || "finished");
 
     setInvoiceForm((prev) => {
-      const existingIdx = prev.items.findIndex(
-        (it) => it.productId === prod.id && (it.sourceStore || sourceStore) === sourceStore
-      );
       let nextItems;
-      if (existingIdx >= 0) {
-        nextItems = prev.items.map((it, idx) => {
-          if (idx !== existingIdx) return it;
-          const mergedQty = Number((Number(it.qty) + qty).toFixed(2));
-          return {
-            ...it,
-            qty: mergedQty,
-            price,
-            unitCost,
-            total: Number((mergedQty * price).toFixed(2)),
-          };
-        });
+      if (editingInvoiceItemIdx !== null && editingInvoiceItemIdx >= 0 && editingInvoiceItemIdx < prev.items.length) {
+        nextItems = prev.items.map((it, idx) =>
+          idx === editingInvoiceItemIdx
+            ? {
+                productId: prod.id,
+                name: prod.name,
+                unit: prod.unit,
+                qty,
+                price,
+                unitCost,
+                sourceStore,
+                warehouse: warehouseId,
+                total,
+              }
+            : it
+        );
       } else {
-        nextItems = [
-          ...prev.items,
-          {
-            productId: prod.id,
-            name: prod.name,
-            unit: prod.unit,
-            qty,
-            price,
-            unitCost,
-            sourceStore,
-            total,
-          },
-        ];
+        const existingIdx = prev.items.findIndex(
+          (it) => it.productId === prod.id && (it.sourceStore || sourceStore) === sourceStore
+        );
+        if (existingIdx >= 0) {
+          nextItems = prev.items.map((it, idx) => {
+            if (idx !== existingIdx) return it;
+            const mergedQty = Number((Number(it.qty) + qty).toFixed(2));
+            return {
+              ...it,
+              qty: mergedQty,
+              price,
+              unitCost,
+              warehouse: it.warehouse || warehouseId,
+              total: Number((mergedQty * price).toFixed(2)),
+            };
+          });
+        } else {
+          nextItems = [
+            ...prev.items,
+            {
+              productId: prod.id,
+              name: prod.name,
+              unit: prod.unit,
+              qty,
+              price,
+              unitCost,
+              sourceStore,
+              warehouse: warehouseId,
+              total,
+            },
+          ];
+        }
       }
       const grandTotal = nextItems.reduce((s, x) => s + Number(x.total || 0), 0);
       return {
@@ -1228,11 +1238,35 @@ const App = () => {
         items: nextItems,
         paidAmount: prev.paymentMethod === "credit" ? 0 : grandTotal,
         customPrice: "",
+        qty: 1,
       };
     });
+    if (editingInvoiceItemIdx !== null) {
+      setEditingInvoiceItemIdx(null);
+      showToast("تم تعديل الصنف في الفاتورة بنجاح.");
+    }
+    setInvoiceProductSearch("");
+  };
+
+  const handleStartEditInvoiceItem = (idx, item) => {
+    setEditingInvoiceItemIdx(idx);
+    setInvoiceProductSearch(item.name || "");
+    setInvoiceForm((prev) => ({
+      ...prev,
+      selectedProductId: item.productId,
+      qty: item.qty,
+      customPrice: String(item.price ?? ""),
+    }));
+  };
+
+  const handleCancelEditInvoiceItem = () => {
+    setEditingInvoiceItemIdx(null);
+    setInvoiceProductSearch("");
+    setInvoiceForm((prev) => ({ ...prev, qty: 1, customPrice: "" }));
   };
 
   const handleRemoveItemFromInvoice = (productId, sourceStore = "") => {
+    setEditingInvoiceItemIdx(null);
     setInvoiceForm((prev) => {
       const nextItems = prev.items.filter(
         (it) => !(it.productId === productId && (!sourceStore || (it.sourceStore || "") === sourceStore))
@@ -1261,13 +1295,10 @@ const App = () => {
     const updatedTreasuries = nextTreasuriesList.map((t) => ({ ...t }));
 
     (inv.items || []).forEach((item) => {
-      const isRawLine = item.sourceStore === "raw" || updatedRaw.some((r) => r.id === item.productId);
-      const targetList = inv.kind === "sale" || inv.kind === "sale_return"
-        ? isRawLine
-          ? updatedRaw
-          : updatedFinished
-        : updatedRaw;
-      const target = targetList.find((p) => p.id === item.productId);
+      const target =
+        item.sourceStore === "raw"
+          ? updatedRaw.find((p) => p.id === item.productId) || updatedFinished.find((p) => p.id === item.productId)
+          : updatedFinished.find((p) => p.id === item.productId) || updatedRaw.find((p) => p.id === item.productId);
       if (target) {
         if (inv.kind === "sale" || inv.kind === "purchase_return") {
           target.stock = Number((Number(target.stock) + Number(item.qty)).toFixed(2));
@@ -1328,13 +1359,10 @@ const App = () => {
     const updatedTreasuries = nextTreasuriesList.map((t) => ({ ...t }));
 
     (inv.items || []).forEach((item) => {
-      const isRawLine = item.sourceStore === "raw" || updatedRaw.some((r) => r.id === item.productId);
-      const targetList = inv.kind === "sale" || inv.kind === "sale_return"
-        ? isRawLine
-          ? updatedRaw
-          : updatedFinished
-        : updatedRaw;
-      const target = targetList.find((p) => p.id === item.productId);
+      const target =
+        item.sourceStore === "raw"
+          ? updatedRaw.find((p) => p.id === item.productId) || updatedFinished.find((p) => p.id === item.productId)
+          : updatedFinished.find((p) => p.id === item.productId) || updatedRaw.find((p) => p.id === item.productId);
       if (target) {
         if (inv.kind === "sale" || inv.kind === "purchase_return") {
           target.stock = Number((Number(target.stock) - Number(item.qty)).toFixed(2));
@@ -1963,6 +1991,38 @@ const App = () => {
     showToast(`تمت إضافة وحدة القياس (${clean}) بنجاح.`);
   };
 
+  const handleSaveWarehouse = async (e) => {
+    e.preventDefault();
+    const cleanName = (newWarehouseForm.name || "").trim();
+    if (!cleanName) {
+      showToast("يرجى إدخال اسم المخزن.", "error");
+      return;
+    }
+    let nextWarehouses;
+    if (editingWarehouseId) {
+      nextWarehouses = warehouses.map((w) =>
+        w.id === editingWarehouseId
+          ? {
+              ...w,
+              name: cleanName,
+              code: (newWarehouseForm.code || "").trim() || w.code,
+              notes: (newWarehouseForm.notes || "").trim(),
+            }
+          : w
+      );
+      setEditingWarehouseId(null);
+      showToast("تم تحديث بيانات المخزن بنجاح.");
+    } else {
+      const id = `wh-${Date.now()}`;
+      const code = (newWarehouseForm.code || "").trim() || `WH-${String(warehouses.length + 1).padStart(2, "0")}`;
+      nextWarehouses = [...warehouses, { id, name: cleanName, code, notes: (newWarehouseForm.notes || "").trim() }];
+      showToast(`تمت إضافة المخزن (${cleanName}) بنجاح.`);
+    }
+    setWarehouses(nextWarehouses);
+    setNewWarehouseForm({ name: "", code: "", notes: "" });
+    await persistCloudState({ warehouses: nextWarehouses });
+  };
+
   const handleAddInventoryProduct = async (e) => {
     e.preventDefault();
     if (!newProductForm.name.trim()) return;
@@ -2015,7 +2075,7 @@ const App = () => {
       price: 0,
       costPrice: 0,
     });
-    showToast(`تمت إضافة الصنف (${ITEM_TYPE_LABELS[itemType]}) في ${WAREHOUSE_LABELS[warehouse]}.`);
+    showToast(`تمت إضافة الصنف (${ITEM_TYPE_LABELS[itemType]}) في ${getWarehouseName(warehouse)}.`);
   };
 
   const handleOpenEditItemModal = (item, store) => {
@@ -2034,6 +2094,7 @@ const App = () => {
       price: Number(item.price ?? item.unitCost ?? 0),
       minStock: Number(item.minStock || 0),
       reason: "",
+      adjustmentType: "adjustment",
     });
   };
 
@@ -2051,6 +2112,7 @@ const App = () => {
       price,
       minStock,
       reason,
+      adjustmentType,
     } = itemEditModal;
     if (!name.trim()) return;
 
@@ -2096,7 +2158,9 @@ const App = () => {
             time: nowTimeStr(),
             itemId: id,
             itemName: updatedItem.name,
-            warehouse: WAREHOUSE_LABELS[warehouse] || warehouse,
+            warehouse: getWarehouseName(warehouse),
+            warehouseId: warehouse,
+            adjustmentType: adjustmentType || "adjustment",
             oldStock,
             newStock: nextStock,
             diff: stockDiff,
@@ -2105,7 +2169,9 @@ const App = () => {
             valueImpact: Number((stockDiff * nextCost).toFixed(2)),
             reason:
               reason.trim() ||
-              (stockDiff !== 0
+              (adjustmentType === "waste"
+                ? `هالك / تالف (${Math.abs(stockDiff)} ${updatedItem.unit})`
+                : stockDiff !== 0
                 ? `تسوية جردية (${stockDiff > 0 ? "زيادة" : "عجز"} ${Math.abs(stockDiff)} ${updatedItem.unit})`
                 : "تحديث تكلفة الوحدة"),
             createdBy: currentUser?.name || "مستخدم",
@@ -2125,7 +2191,7 @@ const App = () => {
         )
       : appendAuditLog(
           "تعديل بيانات صنف",
-          `تحديث بيانات الصنف ${updatedItem.name} (${ITEM_TYPE_LABELS[itemType]} / ${WAREHOUSE_LABELS[warehouse]})`,
+          `تحديث بيانات الصنف ${updatedItem.name} (${ITEM_TYPE_LABELS[itemType]} / ${getWarehouseName(warehouse)})`,
           0,
           false
         );
@@ -3802,12 +3868,427 @@ const App = () => {
     );
   }
 
+  const buildStockCard = (itemId) => {
+    const item = allInventoryItems.find((it) => it.id === itemId) || allInventoryItems[0];
+    if (!item) {
+      return {
+        item: null,
+        openingStock: 0,
+        producedQty: 0,
+        consumedQty: 0,
+        purchasedQty: 0,
+        soldQty: 0,
+        wasteQty: 0,
+        otherAdjQty: 0,
+        currentStock: 0,
+        rows: [],
+      };
+    }
+
+    const openingStock = Number(item.openingStock || 0);
+    const movements = [];
+
+    if (openingStock !== 0) {
+      movements.push({
+        id: "OPENING",
+        rowType: "opening",
+        date: "—",
+        time: "00:00:00",
+        label: "رصيد أول المدة",
+        inQty: openingStock > 0 ? openingStock : 0,
+        outQty: openingStock < 0 ? Math.abs(openingStock) : 0,
+        notes: `المخزن: ${getWarehouseName(item.warehouse)}`,
+      });
+    }
+
+    let producedQty = 0;
+    let consumedQty = 0;
+    let purchasedQty = 0;
+    let soldQty = 0;
+    let wasteQty = 0;
+    let otherAdjQty = 0;
+
+    productionLogs.forEach((log) => {
+      if (log.finishedId === item.id) {
+        const q = Number(log.producedQty || 0);
+        if (q > 0) {
+          producedQty += q;
+          movements.push({
+            id: log.id,
+            rowType: "production_in",
+            date: log.date || "",
+            time: log.time || "00:00:00",
+            label: `إنتاج تام (${log.id})`,
+            inQty: q,
+            outQty: 0,
+            notes: `تكلفة الوحدة: ${Number(log.unitCost || 0).toLocaleString()} ج.م`,
+          });
+        }
+      }
+      (log.consumedMaterials || []).forEach((c) => {
+        if (c.materialId === item.id) {
+          const q = Number(c.qty || 0);
+          if (q > 0) {
+            consumedQty += q;
+            movements.push({
+              id: `${log.id}-cons-${c.materialId}`,
+              rowType: "production_out",
+              date: log.date || "",
+              time: log.time || "00:00:00",
+              label: `منصرف للإنتاج (${log.finishedName || log.id})`,
+              inQty: 0,
+              outQty: q,
+              notes: `أمر إنتاج ${log.id}`,
+            });
+          }
+        }
+      });
+    });
+
+    invoices
+      .filter((inv) => inv.status !== "deleted")
+      .forEach((inv) => {
+        (inv.items || []).forEach((it, idx) => {
+          if (it.productId !== item.id) return;
+          const q = Number(it.qty || 0);
+          if (q <= 0) return;
+          if (inv.kind === "purchase") {
+            purchasedQty += q;
+            movements.push({
+              id: `${inv.id}-${idx}`,
+              rowType: "purchase",
+              date: inv.date || "",
+              time: inv.time || "00:00:00",
+              label: `مشتريات (${inv.id}) — ${inv.partyName}`,
+              inQty: q,
+              outQty: 0,
+              notes: `السعر: ${Number(it.price || 0).toLocaleString()} ج.م`,
+            });
+          } else if (inv.kind === "purchase_return") {
+            purchasedQty -= q;
+            movements.push({
+              id: `${inv.id}-${idx}`,
+              rowType: "purchase_return",
+              date: inv.date || "",
+              time: inv.time || "00:00:00",
+              label: `مرتجع مشتريات (${inv.id}) — ${inv.partyName}`,
+              inQty: 0,
+              outQty: q,
+              notes: `السعر: ${Number(it.price || 0).toLocaleString()} ج.م`,
+            });
+          } else if (inv.kind === "sale") {
+            soldQty += q;
+            movements.push({
+              id: `${inv.id}-${idx}`,
+              rowType: "sale",
+              date: inv.date || "",
+              time: inv.time || "00:00:00",
+              label: `مبيعات (${inv.id}) — ${inv.partyName}`,
+              inQty: 0,
+              outQty: q,
+              notes: `السعر: ${Number(it.price || 0).toLocaleString()} ج.م`,
+            });
+          } else if (inv.kind === "sale_return") {
+            soldQty -= q;
+            movements.push({
+              id: `${inv.id}-${idx}`,
+              rowType: "sale_return",
+              date: inv.date || "",
+              time: inv.time || "00:00:00",
+              label: `مرتجع مبيعات (${inv.id}) — ${inv.partyName}`,
+              inQty: q,
+              outQty: 0,
+              notes: `السعر: ${Number(it.price || 0).toLocaleString()} ج.م`,
+            });
+          }
+        });
+      });
+
+    stockAdjustments.forEach((adj) => {
+      if (adj.itemId !== item.id) return;
+      const diff = Number(adj.diff || 0);
+      if (diff === 0) return;
+      const reasonStr = (adj.reason || "").toLowerCase();
+      const isWaste =
+        adj.adjustmentType === "waste" ||
+        (diff < 0 &&
+          (reasonStr.includes("هالك") ||
+            reasonStr.includes("تالف") ||
+            reasonStr.includes("تلف") ||
+            reasonStr.includes("عجز")));
+      if (isWaste) {
+        wasteQty += Math.abs(diff);
+      } else {
+        otherAdjQty += diff;
+      }
+      movements.push({
+        id: adj.id,
+        rowType: isWaste ? "waste" : "adjustment",
+        date: adj.date || "",
+        time: adj.time || "00:00:00",
+        label: isWaste ? `هالك / تالف (${adj.id})` : `تسوية جردية (${adj.id})`,
+        inQty: diff > 0 ? diff : 0,
+        outQty: diff < 0 ? Math.abs(diff) : 0,
+        notes: adj.reason || "",
+      });
+    });
+
+    const filteredMovements = movements
+      .filter((m) => {
+        if (m.rowType === "opening") return true;
+        if (stockCardDateFrom && m.date < stockCardDateFrom) return false;
+        if (stockCardDateTo && m.date > stockCardDateTo) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.rowType === "opening") return -1;
+        if (b.rowType === "opening") return 1;
+        return `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`);
+      });
+
+    let running = 0;
+    const rows = filteredMovements.map((m) => {
+      running = Number((running + Number(m.inQty || 0) - Number(m.outQty || 0)).toFixed(2));
+      return { ...m, balance: running };
+    });
+
+    return {
+      item,
+      openingStock: Number(openingStock.toFixed(2)),
+      producedQty: Number(producedQty.toFixed(2)),
+      consumedQty: Number(consumedQty.toFixed(2)),
+      purchasedQty: Number(purchasedQty.toFixed(2)),
+      soldQty: Number(soldQty.toFixed(2)),
+      wasteQty: Number(wasteQty.toFixed(2)),
+      otherAdjQty: Number(otherAdjQty.toFixed(2)),
+      currentStock: Number(Number(item.stock || 0).toFixed(2)),
+      rows,
+    };
+  };
+
+  const buildJointStatement = (jointKey) => {
+    const joint = jointAccounts.find((j) => j.key === jointKey) || jointAccounts[0];
+    if (!joint) {
+      return {
+        joint: null,
+        customerBalance: 0,
+        supplierBalance: 0,
+        netBalance: 0,
+        totalSales: 0,
+        totalPurchases: 0,
+        rows: [],
+      };
+    }
+
+    const custObj = joint.customerObj;
+    const suppObj = joint.supplierObj;
+    const entries = [];
+
+    const custOpen = Number(custObj?.openingBalance || 0);
+    const suppOpen = Number(suppObj?.openingBalance || 0);
+    if (custOpen !== 0) {
+      entries.push({
+        id: "OPEN-CUST",
+        rowType: "opening",
+        side: "customer",
+        date: "—",
+        time: "00:00:00",
+        description: "رصيد أول المدة (كعميل)",
+        paymentChannel: "افتتاحي عميل",
+        debit: custOpen > 0 ? custOpen : 0,
+        credit: custOpen < 0 ? Math.abs(custOpen) : 0,
+        lineItems: [],
+      });
+    }
+    if (suppOpen !== 0) {
+      entries.push({
+        id: "OPEN-SUPP",
+        rowType: "opening",
+        side: "supplier",
+        date: "—",
+        time: "00:00:01",
+        description: "رصيد أول المدة (كمورد)",
+        paymentChannel: "افتتاحي مورد",
+        debit: suppOpen < 0 ? Math.abs(suppOpen) : 0,
+        credit: suppOpen > 0 ? suppOpen : 0,
+        lineItems: [],
+      });
+    }
+
+    let totalSales = 0;
+    let totalPurchases = 0;
+
+    invoices
+      .filter(
+        (inv) =>
+          inv.status !== "deleted" &&
+          ((custObj && inv.partyType === "customer" && inv.partyId === custObj.id) ||
+            (suppObj && inv.partyType === "supplier" && inv.partyId === suppObj.id))
+      )
+      .forEach((inv) => {
+        const total = Number(inv.total || 0);
+        const paid = Number(inv.paidAmount || 0);
+        const channelLabel =
+          paid > 0
+            ? `${formatTreasuryLabel(inv.paymentMethod)} (مدفوع: ${paid.toLocaleString()} ج.م)`
+            : "آجل (مرتبط تلقائياً)";
+
+        if (inv.partyType === "customer") {
+          if (inv.kind === "sale") {
+            totalSales += total;
+            entries.push({
+              id: inv.id,
+              rowType: "invoice",
+              side: "customer",
+              date: inv.date,
+              time: inv.time || "00:00:00",
+              description: `[عميل] فاتورة مبيعات رقم ${inv.id}${inv.driverName ? ` [${inv.driverName}]` : ""}`,
+              paymentChannel: channelLabel,
+              debit: total,
+              credit: paid,
+              lineItems: inv.items || [],
+            });
+          } else {
+            totalSales -= total;
+            entries.push({
+              id: inv.id,
+              rowType: "invoice",
+              side: "customer",
+              date: inv.date,
+              time: inv.time || "00:00:00",
+              description: `[عميل] مرتجع مبيعات رقم ${inv.id}`,
+              paymentChannel: channelLabel,
+              debit: paid,
+              credit: total,
+              lineItems: inv.items || [],
+            });
+          }
+        } else {
+          if (inv.kind === "purchase") {
+            totalPurchases += total;
+            entries.push({
+              id: inv.id,
+              rowType: "invoice",
+              side: "supplier",
+              date: inv.date,
+              time: inv.time || "00:00:00",
+              description: `[مورد] فاتورة مشتريات / توريد رقم ${inv.id} (خصم تلقائي من الحساب)`,
+              paymentChannel: channelLabel,
+              debit: paid,
+              credit: total,
+              lineItems: inv.items || [],
+            });
+          } else {
+            totalPurchases -= total;
+            entries.push({
+              id: inv.id,
+              rowType: "invoice",
+              side: "supplier",
+              date: inv.date,
+              time: inv.time || "00:00:00",
+              description: `[مورد] مرتجع مشتريات رقم ${inv.id}`,
+              paymentChannel: channelLabel,
+              debit: total,
+              credit: paid,
+              lineItems: inv.items || [],
+            });
+          }
+        }
+      });
+
+    vouchers
+      .filter(
+        (v) =>
+          (custObj && v.partyType === "customer" && v.partyId === custObj.id) ||
+          (suppObj && v.partyType === "supplier" && v.partyId === suppObj.id)
+      )
+      .forEach((v) => {
+        const amt = Number(v.amount || 0);
+        const channelLabel = formatTreasuryLabel(v.treasury);
+        let debit = 0;
+        let credit = 0;
+        let sideLabel = "";
+        if (v.partyType === "customer") {
+          sideLabel = "[عميل]";
+          if (v.type === "customer_payout") debit = amt;
+          else credit = amt;
+        } else {
+          sideLabel = "[مورد]";
+          if (v.type === "supplier_receipt") credit = amt;
+          else debit = amt;
+        }
+        entries.push({
+          id: v.id,
+          rowType: "voucher",
+          side: v.partyType,
+          date: v.date,
+          time: v.time || "00:00:00",
+          description: `${sideLabel} ${getVoucherTypeLabel(v.type)} رقم ${v.id}${v.notes ? ` - ${v.notes}` : ""}`,
+          paymentChannel: channelLabel,
+          debit,
+          credit,
+          lineItems: [],
+        });
+      });
+
+    const sorted = entries.sort((a, b) => {
+      if (a.rowType === "opening" && b.rowType !== "opening") return -1;
+      if (b.rowType === "opening" && a.rowType !== "opening") return 1;
+      return `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`);
+    });
+
+    let running = 0;
+    const rows = [];
+    sorted.forEach((r) => {
+      running = Number((running + Number(r.debit || 0) - Number(r.credit || 0)).toFixed(2));
+      rows.push({ ...r, balance: running });
+      if (r.rowType === "invoice" && Array.isArray(r.lineItems) && r.lineItems.length > 0) {
+        r.lineItems.forEach((it, idx) => {
+          rows.push({
+            id: `${r.id}-item-${idx}`,
+            rowType: "invoice_item",
+            side: r.side,
+            date: "",
+            paymentChannel: "",
+            description: `↳ صنف: ${it.name} | الكمية: ${it.qty} ${it.unit || ""} | السعر: ${Number(it.price || 0).toLocaleString()} ج.م | الإجمالي: ${Number(it.total || 0).toLocaleString()} ج.م`,
+            debit: 0,
+            credit: 0,
+            balance: running,
+          });
+        });
+      }
+    });
+
+    const customerBalance = Number(custObj?.balance || 0);
+    const supplierBalance = Number(suppObj?.balance || 0);
+    const netBalance = Number((customerBalance - supplierBalance).toFixed(2));
+
+    return {
+      joint,
+      customerBalance,
+      supplierBalance,
+      netBalance,
+      totalSales: Number(totalSales.toFixed(2)),
+      totalPurchases: Number(totalPurchases.toFixed(2)),
+      rows,
+    };
+  };
+
   const currentInvoiceCatalog = getCatalogForKind(invoiceForm.kind);
+  const filteredInvoiceCatalog = currentInvoiceCatalog.filter((p) => {
+    const pq = invoiceProductSearch.trim().toLowerCase();
+    if (!pq) return true;
+    return (
+      (p.name || "").toLowerCase().includes(pq) ||
+      getWarehouseName(p.warehouse).toLowerCase().includes(pq)
+    );
+  });
   const currentInvoiceParties = getPartyListForKind(invoiceForm.kind);
   const selectedPartyObj =
     currentInvoiceParties.find((p) => p.id === invoiceForm.partyId) || currentInvoiceParties[0];
   const activeCatalogProduct =
     currentInvoiceCatalog.find((p) => p.id === invoiceForm.selectedProductId) ||
+    filteredInvoiceCatalog[0] ||
     currentInvoiceCatalog[0];
   const currentSuggestedPrice = activeCatalogProduct
     ? getSuggestedPrice(selectedPartyObj?.id, activeCatalogProduct.id, activeCatalogProduct.price)
@@ -3842,7 +4323,8 @@ const App = () => {
     return matchesName && matchesDate;
   });
 
-  const filteredAuditLogs = auditLogs.filter((log) => {
+  const recent20DaysAuditLogs = pruneAuditLogsToLast20Days(auditLogs);
+  const filteredAuditLogs = recent20DaysAuditLogs.filter((log) => {
     const matchDate = !auditFilterDate || log.date === auditFilterDate;
     const matchUser = auditFilterUser === "ALL" || log.userName === auditFilterUser;
     return matchDate && matchUser;
@@ -3865,6 +4347,17 @@ const App = () => {
   const partnerStatementData = buildPartnerStatement(
     statementPartnerId || partners[0]?.id || ""
   );
+  const jointStatementData = buildJointStatement(
+    statementJointKey || jointAccounts[0]?.key || ""
+  );
+  const stockCardData = buildStockCard(stockCardItemId || allInventoryItems[0]?.id || "");
+  const selectedPartyJointInfo = selectedPartyObj
+    ? jointAccounts.find(
+        (j) =>
+          (j.customerObj && j.customerObj.id === selectedPartyObj.id) ||
+          (j.supplierObj && j.supplierObj.id === selectedPartyObj.id)
+      ) || null
+    : null;
   const dailyProductionReport = productionLogs.filter((l) => l.date === dailyReportDate);
 
   const filteredCustomersForDisplay = customers.filter((c) => {
@@ -4099,7 +4592,7 @@ const App = () => {
                         النسخ الاحتياطي وإدارة قاعدة البيانات (صلاحية المدير العام والمالي)
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        تصدير أو استيراد نسخة احتياطية كاملة أو تصفير النظام للبدء الفعلي
+                        تصدير أو استيراد نسخة احتياطية كاملة لقاعدة البيانات
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
@@ -4121,14 +4614,7 @@ const App = () => {
                           className="hidden"
                         />
                       </label>
-                      <button
-                        type="button"
-                        onClick={handleResetSystemToZero}
-                        className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center gap-2"
-                      >
-                        <Icon name="RotateCcw" className="w-4 h-4" />
-                        <span>تصفير النظام بالكامل</span>
-                      </button>
+
                     </div>
                   </div>
                 )}
@@ -4553,18 +5039,20 @@ const App = () => {
 
                     {activeTab === "sales" && (
                       <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">مخزن الصرف في البيع</label>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">تصفية المخزن (الافتراضي: الكل)</label>
                         <select
                           value={invoiceSalesStoreSource}
                           onChange={(e) => {
                             const srcStore = e.target.value;
                             setInvoiceSalesStoreSource(srcStore);
+                            const activeAll = allInventoryItems.filter((it) => !it.archived);
                             const nextCat =
-                              srcStore === "raw_store"
-                                ? rawMaterials.filter((r) => !r.archived)
-                                : srcStore === "semi_store"
-                                ? allInventoryItems.filter((it) => !it.archived && it.itemType === "semi_finished")
-                                : finishedGoods.filter((f) => !f.archived);
+                              srcStore === "ALL"
+                                ? activeAll
+                                : activeAll.filter(
+                                    (it) =>
+                                      (it.warehouse || getDefaultWarehouseForType(it.itemType || "finished")) === srcStore
+                                  );
                             setInvoiceForm((prev) => ({
                               ...prev,
                               selectedProductId: nextCat[0]?.id || "",
@@ -4572,19 +5060,64 @@ const App = () => {
                           }}
                           className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
                         >
-                          <option value="finished_all">مخزن التام / المنتجات</option>
-                          <option value="commercial_store">مخزن التجاري (بيع صنف تجاري)</option>
-                          <option value="raw_store">مخزن الخامات (بيع خامة مباشرة)</option>
-                          <option value="semi_store">مخزن نصف المصنع (بيع نصف مصنع)</option>
+                          <option value="ALL">جميع المخازن (كل المنتجات)</option>
+                          {warehouses.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.name}
+                            </option>
+                          ))}
                         </select>
                       </div>
                     )}
                   </div>
 
-                  <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-3">
+                  <div className={`rounded-2xl p-4 border space-y-3 ${editingInvoiceItemIdx !== null ? "bg-blue-50/70 border-blue-300" : "bg-slate-50 border-slate-200"}`}>
+                    {editingInvoiceItemIdx !== null && (
+                      <div className="flex items-center justify-between text-xs font-bold text-blue-800">
+                        <span>جاري تعديل الصنف رقم {editingInvoiceItemIdx + 1} في الفاتورة</span>
+                        <button
+                          type="button"
+                          onClick={handleCancelEditInvoiceItem}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-blue-300 text-blue-700 hover:bg-blue-50"
+                        >
+                          إلغاء التعديل
+                        </button>
+                      </div>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                      <div className="sm:col-span-5">
-                        <label className="block text-xs font-bold text-slate-700 mb-1">الصنف</label>
+                      <div className="sm:col-span-3">
+                        <label className="block text-xs font-bold text-slate-700 mb-1">كتابة / بحث باسم الصنف</label>
+                        <input
+                          type="text"
+                          value={invoiceProductSearch}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setInvoiceProductSearch(val);
+                            const ql = val.trim().toLowerCase();
+                            if (ql) {
+                              const match = currentInvoiceCatalog.find(
+                                (p) =>
+                                  (p.name || "").toLowerCase().includes(ql) ||
+                                  getWarehouseName(p.warehouse).toLowerCase().includes(ql)
+                              );
+                              if (match) {
+                                setInvoiceForm((prev) => ({
+                                  ...prev,
+                                  selectedProductId: match.id,
+                                  customPrice: "",
+                                }));
+                              }
+                            }
+                          }}
+                          placeholder="اكتب اسم الصنف..."
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-3">
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          اختيار الصنف من جميع المخازن ({filteredInvoiceCatalog.length})
+                        </label>
                         <select
                           value={invoiceForm.selectedProductId}
                           onChange={(e) =>
@@ -4592,12 +5125,12 @@ const App = () => {
                           }
                           className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
                         >
-                          {currentInvoiceCatalog.length === 0 ? (
-                            <option value="">لا توجد أصناف متاحة في هذا المخزن</option>
+                          {filteredInvoiceCatalog.length === 0 ? (
+                            <option value="">لا توجد أصناف مطابقة</option>
                           ) : (
-                            currentInvoiceCatalog.map((prod) => (
+                            filteredInvoiceCatalog.map((prod) => (
                               <option key={prod.id} value={prod.id}>
-                                {prod.name} — متاح: {prod.stock} {prod.unit}
+                                {prod.name} — [{getWarehouseName(prod.warehouse)}] — متاح: {prod.stock} {prod.unit}
                               </option>
                             ))
                           )}
@@ -4616,7 +5149,7 @@ const App = () => {
                         />
                       </div>
 
-                      <div className="sm:col-span-3">
+                      <div className="sm:col-span-2">
                         <label className="block text-xs font-bold text-slate-700 mb-1">
                           السعر (مقترح: {currentSuggestedPrice})
                         </label>
@@ -4634,9 +5167,13 @@ const App = () => {
                         <button
                           type="button"
                           onClick={handleAddItemToInvoice}
-                          className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                          className={`w-full py-2 px-3 rounded-xl text-white text-xs font-bold ${
+                            editingInvoiceItemIdx !== null
+                              ? "bg-blue-700 hover:bg-blue-800"
+                              : "bg-slate-900 hover:bg-slate-800"
+                          }`}
                         >
-                          + إضافة صنف
+                          {editingInvoiceItemIdx !== null ? "حفظ تعديل الصنف" : "+ إضافة صنف"}
                         </button>
                       </div>
                     </div>
@@ -4651,7 +5188,7 @@ const App = () => {
                           <th className="p-2.5">الكمية</th>
                           <th className="p-2.5">السعر</th>
                           <th className="p-2.5">الإجمالي</th>
-                          <th className="p-2.5">حذف</th>
+                          <th className="p-2.5">تعديل / حذف</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -4663,17 +5200,28 @@ const App = () => {
                           </tr>
                         ) : (
                           invoiceForm.items.map((it, i) => (
-                            <tr key={`${it.productId}-${i}`}>
+                            <tr key={`${it.productId}-${i}`} className={editingInvoiceItemIdx === i ? "bg-blue-50" : ""}>
                               <td className="p-2.5 font-semibold">{it.name}</td>
                               <td className="p-2.5 text-slate-600">
-                                {it.sourceStore === "raw" ? "مخزن الخامات / نصف مصنع" : "مخزن المنتج التام"}
+                                {it.warehouse
+                                  ? getWarehouseName(it.warehouse)
+                                  : it.sourceStore === "raw"
+                                  ? "مخزن الخامات"
+                                  : "مخزن التام"}
                               </td>
                               <td className="p-2.5">{it.qty}</td>
                               <td className="p-2.5">{Number(it.price).toLocaleString()} ج.م</td>
                               <td className="p-2.5 font-bold text-emerald-700">
                                 {Number(it.total).toLocaleString()} ج.م
                               </td>
-                              <td className="p-2.5">
+                              <td className="p-2.5 flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditInvoiceItem(i, it)}
+                                  className="text-blue-700 hover:underline font-bold"
+                                >
+                                  تعديل
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveItemFromInvoice(it.productId, it.sourceStore)}
@@ -4742,6 +5290,44 @@ const App = () => {
                       </div>
                     </div>
                   </div>
+
+                  {selectedPartyJointInfo && (() => {
+                    const curCust = Number(selectedPartyJointInfo.customerObj?.balance || 0);
+                    const curSupp = Number(selectedPartyJointInfo.supplierObj?.balance || 0);
+                    const delta = invoiceSubtotal - effectivePaid;
+                    const nextCust =
+                      invoiceForm.kind === "sale"
+                        ? curCust + delta
+                        : invoiceForm.kind === "sale_return"
+                        ? curCust - delta
+                        : curCust;
+                    const nextSupp =
+                      invoiceForm.kind === "purchase"
+                        ? curSupp + delta
+                        : invoiceForm.kind === "purchase_return"
+                        ? curSupp - delta
+                        : curSupp;
+                    const netAfter = Number((nextCust - nextSupp).toFixed(2));
+                    return (
+                      <div className="rounded-xl bg-indigo-50 border border-indigo-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-extrabold text-indigo-900">
+                          حساب مشترك مرتبط تلقائياً (بدون مقاصة): {selectedPartyJointInfo.name}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-3 font-bold">
+                          <span className="text-blue-700">كعميل: {nextCust.toLocaleString()} ج.م</span>
+                          <span className="text-amber-800">كمورد: {nextSupp.toLocaleString()} ج.م</span>
+                          <span className={netAfter > 0 ? "text-red-700" : netAfter < 0 ? "text-emerald-700" : "text-slate-700"}>
+                            الصافي بعد الفاتورة:{" "}
+                            {netAfter > 0
+                              ? `عليه ${netAfter.toLocaleString()} ج.م`
+                              : netAfter < 0
+                              ? `له ${Math.abs(netAfter).toLocaleString()} ج.م`
+                              : "خالص (0 ج.م)"}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <div className="flex justify-end">
                     <button
@@ -4884,6 +5470,401 @@ const App = () => {
 
             {activeTab === "inventory" && (
               <div className="space-y-6">
+                <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setInventorySubTab("items")}
+                    className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
+                      inventorySubTab === "items"
+                        ? "bg-emerald-700 text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    الأصناف والأرصدة ({displayedInventoryList.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInventorySubTab("warehouses")}
+                    className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
+                      inventorySubTab === "warehouses"
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    المخازن وإدارتها وأرصدتها ({warehouses.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!stockCardItemId && allInventoryItems[0]?.id) {
+                        setStockCardItemId(allInventoryItems[0].id);
+                      }
+                      setInventorySubTab("stock_card");
+                    }}
+                    className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
+                      inventorySubTab === "stock_card"
+                        ? "bg-indigo-700 text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    كارتة صنف
+                  </button>
+                </div>
+
+                {inventorySubTab === "warehouses" && (
+                  <div className="space-y-5">
+                    <form
+                      onSubmit={handleSaveWarehouse}
+                      className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+                    >
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">اسم المخزن</label>
+                        <input
+                          type="text"
+                          required
+                          value={newWarehouseForm.name}
+                          onChange={(e) => setNewWarehouseForm({ ...newWarehouseForm, name: e.target.value })}
+                          placeholder="مثال: مخزن التبريد رقم 2 / مخزن الفرع"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">كود المخزن (اختياري)</label>
+                        <input
+                          type="text"
+                          value={newWarehouseForm.code}
+                          onChange={(e) => setNewWarehouseForm({ ...newWarehouseForm, code: e.target.value })}
+                          placeholder="WH-05"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">ملاحظات / موقع</label>
+                        <input
+                          type="text"
+                          value={newWarehouseForm.notes}
+                          onChange={(e) => setNewWarehouseForm({ ...newWarehouseForm, notes: e.target.value })}
+                          placeholder="وصف أو موقع المخزن"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                        />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="submit"
+                          className="flex-1 py-2 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold"
+                        >
+                          {editingWarehouseId ? "حفظ تعديل المخزن" : "+ إضافة مخزن"}
+                        </button>
+                        {editingWarehouseId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingWarehouseId(null);
+                              setNewWarehouseForm({ name: "", code: "", notes: "" });
+                            }}
+                            className="py-2 px-3 rounded-xl bg-slate-100 text-xs font-bold"
+                          >
+                            إلغاء
+                          </button>
+                        )}
+                      </div>
+                    </form>
+
+                    <div className="grid grid-cols-1 gap-4">
+                      {warehouses.map((wh) => {
+                        const whItems = allInventoryItems.filter(
+                          (it) =>
+                            !it.archived &&
+                            (it.warehouse || getDefaultWarehouseForType(it.itemType || "finished")) === wh.id
+                        );
+                        const whTotalQty = Number(
+                          whItems.reduce((s, it) => s + Number(it.stock || 0), 0).toFixed(2)
+                        );
+                        const whTotalVal = Number(
+                          whItems
+                            .reduce((s, it) => s + Number(it.stock || 0) * Number(it.unitCost ?? it.price ?? 0), 0)
+                            .toFixed(2)
+                        );
+                        const isExpanded = expandedWarehouseId === "ALL" || expandedWarehouseId === wh.id;
+                        return (
+                          <div key={wh.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <h3 className="text-sm font-extrabold text-slate-900">{wh.name}</h3>
+                                  <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-mono">
+                                    {wh.code}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-500 mt-0.5">
+                                  {wh.notes || "مخزن مسجل في النظام"} • الأصناف: <strong>{whItems.length}</strong> • إجمالي الكميات:{" "}
+                                  <strong>{whTotalQty.toLocaleString()}</strong> • القيمة:{" "}
+                                  <strong className="text-emerald-700">{whTotalVal.toLocaleString()} ج.م</strong>
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingWarehouseId(wh.id);
+                                    setNewWarehouseForm({ name: wh.name, code: wh.code || "", notes: wh.notes || "" });
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-bold"
+                                >
+                                  تعديل
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedWarehouseId(isExpanded ? "" : wh.id)}
+                                  className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+                                >
+                                  {isExpanded ? "إخفاء الأصناف" : "عرض الأصناف"}
+                                </button>
+                              </div>
+                            </div>
+
+                            {isExpanded && (
+                              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                                <table className="w-full text-xs text-right">
+                                  <thead className="bg-slate-50 text-slate-700 font-bold">
+                                    <tr>
+                                      <th className="p-2">الصنف</th>
+                                      <th className="p-2">التصنيف</th>
+                                      <th className="p-2">الرصيد بالمخزن</th>
+                                      <th className="p-2">تكلفة الوحدة</th>
+                                      <th className="p-2">القيمة</th>
+                                      <th className="p-2">إجراءات</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {whItems.length === 0 ? (
+                                      <tr>
+                                        <td colSpan={6} className="p-3 text-center text-slate-400">
+                                          لا توجد أصناف داخل هذا المخزن حالياً
+                                        </td>
+                                      </tr>
+                                    ) : (
+                                      whItems.map((it) => {
+                                        const c = Number(it.unitCost ?? it.price ?? 0);
+                                        const q = Number(it.stock || 0);
+                                        return (
+                                          <tr key={it.id}>
+                                            <td className="p-2 font-bold">{it.name}</td>
+                                            <td className="p-2">{ITEM_TYPE_LABELS[it.itemType] || "صنف"}</td>
+                                            <td className="p-2 font-extrabold text-slate-900">
+                                              {q.toLocaleString()} {it.unit}
+                                            </td>
+                                            <td className="p-2">{c.toLocaleString()} ج.م</td>
+                                            <td className="p-2 font-bold text-emerald-700">
+                                              {Number((q * c).toFixed(2)).toLocaleString()} ج.م
+                                            </td>
+                                            <td className="p-2 flex items-center gap-1.5">
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setStockCardItemId(it.id);
+                                                  setInventorySubTab("stock_card");
+                                                }}
+                                                className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold"
+                                              >
+                                                كارتة صنف
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleOpenEditItemModal(it, it._store)}
+                                                className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold"
+                                              >
+                                                تعديل
+                                              </button>
+                                            </td>
+                                          </tr>
+                                        );
+                                      })
+                                    )}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {inventorySubTab === "stock_card" && (
+                  <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-5">
+                    <div className="flex flex-wrap items-end justify-between gap-3">
+                      <div className="flex flex-wrap items-end gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">بحث باسم الصنف</label>
+                          <input
+                            type="text"
+                            value={stockCardSearch}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setStockCardSearch(v);
+                              const ql = v.trim().toLowerCase();
+                              const found = allInventoryItems.find((it) => (it.name || "").toLowerCase().includes(ql));
+                              if (found) setStockCardItemId(found.id);
+                            }}
+                            placeholder="ابحث عن الصنف..."
+                            className="px-3 py-2 rounded-xl border border-slate-300 text-xs min-w-[180px]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">اختر الصنف</label>
+                          <select
+                            value={stockCardData.item?.id || ""}
+                            onChange={(e) => setStockCardItemId(e.target.value)}
+                            className="px-3 py-2 rounded-xl border border-indigo-500 bg-white text-xs font-bold min-w-[240px]"
+                          >
+                            {allInventoryItems
+                              .filter((it) => {
+                                const q = stockCardSearch.trim().toLowerCase();
+                                return !q || (it.name || "").toLowerCase().includes(q);
+                              })
+                              .map((it) => (
+                                <option key={it.id} value={it.id}>
+                                  {it.name} — [{getWarehouseName(it.warehouse)}]
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">من تاريخ</label>
+                          <input
+                            type="date"
+                            value={stockCardDateFrom}
+                            onChange={(e) => setStockCardDateFrom(e.target.value)}
+                            className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">إلى تاريخ</label>
+                          <input
+                            type="date"
+                            value={stockCardDateTo}
+                            onChange={(e) => setStockCardDateTo(e.target.value)}
+                            className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                          />
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          exportToExcelCSV(
+                            `stock-card-${stockCardData.item?.name || "item"}`,
+                            ["التاريخ", "البيان", "وارد", "منصرف", "الرصيد", "ملاحظات"],
+                            stockCardData.rows.map((r) => [
+                              r.date,
+                              r.label,
+                              r.inQty || 0,
+                              r.outQty || 0,
+                              r.balance,
+                              r.notes || "",
+                            ])
+                          )
+                        }
+                        className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                      >
+                        تصدير Excel
+                      </button>
+                    </div>
+
+                    {stockCardData.item ? (
+                      <>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                            <div className="text-[11px] text-slate-500 font-semibold">رصيد أول المدة</div>
+                            <div className="text-lg font-extrabold text-slate-900 mt-1">
+                              {stockCardData.openingStock.toLocaleString()} {stockCardData.item.unit}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                            <div className="text-[11px] text-emerald-700 font-semibold">الكمية المنتجة</div>
+                            <div className="text-lg font-extrabold text-emerald-800 mt-1">
+                              {stockCardData.producedQty.toLocaleString()} {stockCardData.item.unit}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-blue-200 bg-blue-50 p-3">
+                            <div className="text-[11px] text-blue-700 font-semibold">الكمية المشتراة</div>
+                            <div className="text-lg font-extrabold text-blue-800 mt-1">
+                              {stockCardData.purchasedQty.toLocaleString()} {stockCardData.item.unit}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                            <div className="text-[11px] text-amber-800 font-semibold">الكمية المباعة</div>
+                            <div className="text-lg font-extrabold text-amber-900 mt-1">
+                              {stockCardData.soldQty.toLocaleString()} {stockCardData.item.unit}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-red-200 bg-red-50 p-3">
+                            <div className="text-[11px] text-red-700 font-semibold">كمية الهالك</div>
+                            <div className="text-lg font-extrabold text-red-800 mt-1">
+                              {stockCardData.wasteQty.toLocaleString()} {stockCardData.item.unit}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-indigo-300 bg-indigo-50 p-3">
+                            <div className="text-[11px] text-indigo-700 font-semibold">رصيد الصنف في المخزن</div>
+                            <div className="text-lg font-extrabold text-indigo-900 mt-1">
+                              {stockCardData.currentStock.toLocaleString()} {stockCardData.item.unit}
+                            </div>
+                            <div className="text-[10px] text-indigo-700 mt-0.5">
+                              {getWarehouseName(stockCardData.item.warehouse)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                          <table className="w-full text-xs text-right">
+                            <thead className="bg-slate-100 text-slate-700 font-bold">
+                              <tr>
+                                <th className="p-2.5">التاريخ</th>
+                                <th className="p-2.5">البيان / الحركة</th>
+                                <th className="p-2.5">وارد (+)</th>
+                                <th className="p-2.5">منصرف (-)</th>
+                                <th className="p-2.5">الرصيد</th>
+                                <th className="p-2.5">ملاحظات</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {stockCardData.rows.length === 0 ? (
+                                <tr>
+                                  <td colSpan={6} className="p-4 text-center text-slate-400">
+                                    لا توجد حركات مسجلة لهذا الصنف حتى الآن
+                                  </td>
+                                </tr>
+                              ) : (
+                                stockCardData.rows.map((r) => (
+                                  <tr key={r.id} className={r.rowType === "waste" ? "bg-red-50/70" : ""}>
+                                    <td className="p-2.5 whitespace-nowrap">{r.date}</td>
+                                    <td className="p-2.5 font-bold">{r.label}</td>
+                                    <td className="p-2.5 font-bold text-emerald-700">
+                                      {r.inQty > 0 ? `+${r.inQty}` : "—"}
+                                    </td>
+                                    <td className="p-2.5 font-bold text-red-600">
+                                      {r.outQty > 0 ? `-${r.outQty}` : "—"}
+                                    </td>
+                                    <td className="p-2.5 font-extrabold text-slate-900">{r.balance}</td>
+                                    <td className="p-2.5 text-slate-600">{r.notes || "—"}</td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-center text-xs text-slate-400 py-8">
+                        لا توجد أصناف مسجلة لعرض كارتة الصنف.
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {inventorySubTab === "items" && (
+                <>
                 <form
                   onSubmit={handleAddInventoryProduct}
                   className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-3 items-end"
@@ -4926,10 +5907,11 @@ const App = () => {
                       }}
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
                     >
-                      <option value="raw_store">مخزن الخامات</option>
-                      <option value="semi_store">مخزن الإنتاج / النصف مصنع</option>
-                      <option value="finished_store">مخزن التام</option>
-                      <option value="commercial_store">مخزن التجاري</option>
+                      {warehouses.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -5060,7 +6042,7 @@ const App = () => {
                               return [
                                 p.name,
                                 ITEM_TYPE_LABELS[p.itemType] || "صنف",
-                                WAREHOUSE_LABELS[p.warehouse] || "",
+                                getWarehouseName(p.warehouse),
                                 p.unit,
                                 q,
                                 c,
@@ -5133,7 +6115,7 @@ const App = () => {
                                     {ITEM_TYPE_LABELS[p.itemType] || "صنف"}
                                   </span>
                                 </td>
-                                <td className="p-2.5 text-slate-600">{WAREHOUSE_LABELS[p.warehouse] || "—"}</td>
+                                <td className="p-2.5 text-slate-600">{getWarehouseName(p.warehouse)}</td>
                                 <td
                                   className={`p-2.5 font-extrabold ${
                                     isLowStock ? "text-red-700" : "text-slate-900"
@@ -5153,6 +6135,16 @@ const App = () => {
                                   />
                                 </td>
                                 <td className="p-2.5 flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setStockCardItemId(p.id);
+                                      setInventorySubTab("stock_card");
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold"
+                                  >
+                                    كارتة صنف
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => handleOpenEditItemModal(p, p._store)}
@@ -5231,6 +6223,8 @@ const App = () => {
                     </table>
                   </div>
                 </div>
+                </>
+                )}
               </div>
             )}
 
@@ -6045,7 +7039,28 @@ const App = () => {
                   </div>
                 </form>
 
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowExpenseTreePanel((prev) => !prev)}
+                      className={`px-4 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${
+                        showExpenseTreePanel
+                          ? "bg-slate-900 text-white"
+                          : "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
+                      }`}
+                    >
+                      <Icon name="ListTree" className="w-4 h-4" />
+                      <span>
+                        {showExpenseTreePanel
+                          ? "إخفاء دليل بنود المصروفات ومصاريف توريد الألبان"
+                          : `دليل بنود المصروفات ومصاريف توريد الألبان (${accountsTree.length})`}
+                      </span>
+                    </button>
+                  </div>
+
+                {showExpenseTreePanel && (
+                <div className="space-y-4 pt-2 border-t border-slate-100">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-extrabold text-slate-900">
@@ -6185,6 +7200,8 @@ const App = () => {
                       </tbody>
                     </table>
                   </div>
+                </div>
+                )}
                 </div>
 
                 {showTreasuryStatement ? (
@@ -6502,7 +7519,7 @@ const App = () => {
                           : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                       }`}
                     >
-                      الحساب المشترك والمقاصة ({jointAccounts.length})
+                      الحساب المشترك (ربط تلقائي) ({jointAccounts.length})
                     </button>
                   </div>
                 </div>
@@ -6968,6 +7985,22 @@ const App = () => {
                       </button>
                       <button
                         type="button"
+                        onClick={() => {
+                          if (!statementJointKey && jointAccounts[0]?.key) {
+                            setStatementJointKey(jointAccounts[0].key);
+                          }
+                          setStatementViewKind("joint");
+                        }}
+                        className={`px-4 py-1.5 rounded-xl text-xs font-bold ${
+                          statementViewKind === "joint"
+                            ? "bg-indigo-700 text-white"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        كشف حساب مشترك (عميل + مورد)
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setStatementViewKind("partner")}
                         className={`px-4 py-1.5 rounded-xl text-xs font-bold ${
                           statementViewKind === "partner"
@@ -6978,6 +8011,210 @@ const App = () => {
                         كشف حساب شريك
                       </button>
                     </div>
+
+                    {statementViewKind === "joint" && (
+                      <div className="bg-white rounded-2xl border border-indigo-200 p-5 shadow-sm space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <span className="text-xs font-extrabold text-indigo-900">
+                              كشف حساب مشترك (جميع عمليات العميل والمورد):
+                            </span>
+                            <input
+                              type="text"
+                              value={statementJointSearch}
+                              onChange={(e) => {
+                                const q = e.target.value;
+                                setStatementJointSearch(q);
+                                const ql = q.trim().toLowerCase();
+                                const found = jointAccounts.filter(
+                                  (j) =>
+                                    (j.name || "").toLowerCase().includes(ql) ||
+                                    (j.phone || "").toLowerCase().includes(ql)
+                                );
+                                if (found.length > 0 && !found.some((x) => x.key === statementJointKey)) {
+                                  setStatementJointKey(found[0].key);
+                                }
+                              }}
+                              placeholder="ابحث بالاسم أو الهاتف..."
+                              className="px-3 py-2 rounded-xl border border-slate-300 text-xs min-w-[200px]"
+                            />
+                            <select
+                              value={jointStatementData.joint?.key || ""}
+                              onChange={(e) => setStatementJointKey(e.target.value)}
+                              className="px-3 py-2 rounded-xl border border-indigo-500 bg-white text-xs font-bold min-w-[240px]"
+                            >
+                              {jointAccounts.length === 0 ? (
+                                <option value="">لا توجد حسابات مشتركة مسجلة</option>
+                              ) : (
+                                jointAccounts
+                                  .filter((j) => {
+                                    const q = statementJointSearch.trim().toLowerCase();
+                                    return (
+                                      !q ||
+                                      (j.name || "").toLowerCase().includes(q) ||
+                                      (j.phone || "").toLowerCase().includes(q)
+                                    );
+                                  })
+                                  .map((j) => (
+                                    <option key={j.key} value={j.key}>
+                                      {j.name}
+                                    </option>
+                                  ))
+                              )}
+                            </select>
+                          </div>
+                          {jointStatementData.joint && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPrintModal({
+                                    open: true,
+                                    type: "statement",
+                                    paperSize: "a4",
+                                    data: {
+                                      title: `كشف حساب مشترك (عميل + مورد) — ${jointStatementData.joint.name}`,
+                                      partyName: jointStatementData.joint.name,
+                                      partyTypeLabel: "حساب مشترك (عميل + مورد)",
+                                      currentBalance: jointStatementData.netBalance,
+                                      rows: jointStatementData.rows,
+                                    },
+                                  })
+                                }
+                                className="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                              >
+                                طباعة الكشف المشترك
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  exportToExcelCSV(
+                                    `joint-statement-${jointStatementData.joint.name}`,
+                                    ["التاريخ", "البيان", "طريقة السداد", "مدين (عليه)", "دائن (له)", "صافي الرصيد"],
+                                    jointStatementData.rows.map((r) => [
+                                      r.date,
+                                      r.description,
+                                      r.paymentChannel || "",
+                                      r.debit || 0,
+                                      r.credit || 0,
+                                      r.balance,
+                                    ])
+                                  )
+                                }
+                                className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                              >
+                                تصدير Excel
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {jointStatementData.joint ? (
+                          <>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                              <div className="rounded-xl border border-blue-200 bg-blue-50 p-3">
+                                <div className="text-[11px] text-blue-700 font-semibold">حسابه كعميل (لنا عليه من المبيعات)</div>
+                                <div className="text-lg font-extrabold text-blue-900 mt-1">
+                                  {jointStatementData.customerBalance.toLocaleString()} ج.م
+                                </div>
+                                <div className="text-[10px] text-blue-700 mt-0.5">
+                                  إجمالي المبيعات: {jointStatementData.totalSales.toLocaleString()} ج.م
+                                </div>
+                              </div>
+                              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                                <div className="text-[11px] text-amber-800 font-semibold">حسابه كمورد (له علينا من المشتريات)</div>
+                                <div className="text-lg font-extrabold text-amber-900 mt-1">
+                                  {jointStatementData.supplierBalance.toLocaleString()} ج.م
+                                </div>
+                                <div className="text-[10px] text-amber-800 mt-0.5">
+                                  إجمالي المشتريات: {jointStatementData.totalPurchases.toLocaleString()} ج.م
+                                </div>
+                              </div>
+                              <div className="rounded-xl border border-indigo-300 bg-indigo-50 p-3">
+                                <div className="text-[11px] text-indigo-700 font-semibold">
+                                  صافي الحساب المشترك (بدون مقاصة)
+                                </div>
+                                <div
+                                  className={`text-lg font-extrabold mt-1 ${
+                                    jointStatementData.netBalance > 0
+                                      ? "text-red-700"
+                                      : jointStatementData.netBalance < 0
+                                      ? "text-emerald-700"
+                                      : "text-slate-900"
+                                  }`}
+                                >
+                                  {jointStatementData.netBalance > 0
+                                    ? `عليه: ${jointStatementData.netBalance.toLocaleString()} ج.م`
+                                    : jointStatementData.netBalance < 0
+                                    ? `له: ${Math.abs(jointStatementData.netBalance).toLocaleString()} ج.م`
+                                    : "خالص (0 ج.م)"}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                              <table className="w-full text-xs text-right">
+                                <thead className="bg-slate-100 text-slate-700 font-bold">
+                                  <tr>
+                                    <th className="p-2.5">التاريخ</th>
+                                    <th className="p-2.5">البيان (عميل / مورد)</th>
+                                    <th className="p-2.5">قناة السداد</th>
+                                    <th className="p-2.5">مدين (عليه)</th>
+                                    <th className="p-2.5">دائن (له)</th>
+                                    <th className="p-2.5">صافي الرصيد</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {jointStatementData.rows.length === 0 ? (
+                                    <tr>
+                                      <td colSpan={6} className="p-4 text-center text-slate-400">
+                                        لا توجد عمليات مسجلة لهذا الحساب المشترك حتى الآن
+                                      </td>
+                                    </tr>
+                                  ) : (
+                                    jointStatementData.rows.map((r) => (
+                                      <tr
+                                        key={r.id}
+                                        className={
+                                          r.rowType === "invoice_item"
+                                            ? "bg-slate-50/70 text-[11px] text-slate-600"
+                                            : r.side === "supplier"
+                                            ? "bg-amber-50/40"
+                                            : ""
+                                        }
+                                      >
+                                        <td className="p-2.5 whitespace-nowrap">{r.date}</td>
+                                        <td className="p-2.5 font-semibold">{r.description}</td>
+                                        <td className="p-2.5 text-slate-600">{r.paymentChannel || "—"}</td>
+                                        <td className="p-2.5 font-bold text-red-700">
+                                          {r.debit > 0 ? Number(r.debit).toLocaleString() : "—"}
+                                        </td>
+                                        <td className="p-2.5 font-bold text-emerald-700">
+                                          {r.credit > 0 ? Number(r.credit).toLocaleString() : "—"}
+                                        </td>
+                                        <td className="p-2.5 font-extrabold">
+                                          {r.rowType === "invoice_item"
+                                            ? ""
+                                            : r.balance > 0
+                                            ? `عليه ${r.balance.toLocaleString()} ج.م`
+                                            : r.balance < 0
+                                            ? `له ${Math.abs(r.balance).toLocaleString()} ج.م`
+                                            : "0 ج.م"}
+                                        </td>
+                                      </tr>
+                                    ))
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="text-center text-xs text-slate-400 py-8">
+                            لا توجد حسابات مشتركة (عميل + مورد) مسجلة بعد.
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {statementViewKind === "customer" && (
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
@@ -7695,10 +8932,10 @@ const App = () => {
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
                       <div>
                         <h3 className="text-sm font-extrabold text-slate-900">
-                          الحساب المشترك (عملاء وموردون في آنٍ واحد) — رصيد مستقل كعميل وكمورد
+                          الحساب المشترك (ربط تلقائي بين العميل والمورد بدون مقاصة)
                         </h3>
                         <p className="text-xs text-slate-500 mt-0.5">
-                          كل حساب مشترك يحتفظ برصيد ذمم مدينة (كعميل) ورصيد ذمم دائنة (كمورد) ويمكن إجراء مقاصة صريحة بينهما
+                          عند الشراء من الحساب المشترك يتم خصم مبلغ الشراء تلقائياً من حسابه كعميل ويظهر فرق الرصيد سواء له أو عليه مباشرة
                         </p>
                       </div>
 
@@ -7708,15 +8945,16 @@ const App = () => {
                             <tr>
                               <th className="p-2.5">الاسم</th>
                               <th className="p-2.5">الهاتف</th>
-                              <th className="p-2.5">رصيده كعميل (مدين)</th>
-                              <th className="p-2.5">رصيده كمورد (دائن)</th>
-                              <th className="p-2.5">صافي المركز بعد المقاصة</th>
+                              <th className="p-2.5">رصيده كعميل (مبيعات)</th>
+                              <th className="p-2.5">رصيده كمورد (مشتريات)</th>
+                              <th className="p-2.5">صافي الرصيد التلقائي (له / عليه)</th>
+                              <th className="p-2.5">الكشف</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
                             {jointAccounts.length === 0 ? (
                               <tr>
-                                <td colSpan={5} className="p-4 text-center text-slate-400">
+                                <td colSpan={6} className="p-4 text-center text-slate-400">
                                   لا توجد حسابات مشتركة مسجلة بعد — اختر (مشترك: عميل + مورد) في النموذج أعلاه لإضافة حساب مشترك
                                 </td>
                               </tr>
@@ -7731,10 +8969,25 @@ const App = () => {
                                     <td className="p-2.5">{j.phone || "—"}</td>
                                     <td className="p-2.5 font-bold text-blue-700">{custBal.toLocaleString()} ج.م</td>
                                     <td className="p-2.5 font-bold text-amber-800">{suppBal.toLocaleString()} ج.م</td>
-                                    <td className="p-2.5 font-extrabold text-emerald-700">
-                                      {netPos >= 0
-                                        ? `له علينا / مدين: ${netPos.toLocaleString()} ج.م`
-                                        : `لنا عليه / دائن: ${Math.abs(netPos).toLocaleString()} ج.م`}
+                                    <td className={`p-2.5 font-extrabold ${netPos > 0 ? "text-red-700" : netPos < 0 ? "text-emerald-700" : "text-slate-700"}`}>
+                                      {netPos > 0
+                                        ? `لنا عليه (مدين): ${netPos.toLocaleString()} ج.م`
+                                        : netPos < 0
+                                        ? `له علينا (دائن): ${Math.abs(netPos).toLocaleString()} ج.م`
+                                        : "خالص / متوازن: 0 ج.م"}
+                                    </td>
+                                    <td className="p-2.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setStatementJointKey(j.key);
+                                          setStatementViewKind("joint");
+                                          setAccountsViewMode("statements");
+                                        }}
+                                        className="px-3 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white font-bold"
+                                      >
+                                        عرض الكشف المشترك
+                                      </button>
                                     </td>
                                   </tr>
                                 );
@@ -7745,87 +8998,11 @@ const App = () => {
                       </div>
                     </div>
 
-                    <form
-                      onSubmit={handleExecuteNetting}
-                      className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4"
-                    >
-                      <h3 className="text-sm font-extrabold text-slate-900">
-                        إجراء تسوية / مقاصة بين رصيد العميل ورصيد المورد
-                      </h3>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">الحساب المشترك</label>
-                          <select
-                            value={nettingForm.partyId || jointAccounts[0]?.key || ""}
-                            onChange={(e) => setNettingForm({ ...nettingForm, partyId: e.target.value })}
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-                          >
-                            {jointAccounts.map((j) => (
-                              <option key={j.key} value={j.key}>
-                                {j.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">اتجاه المقاصة</label>
-                          <select
-                            value={nettingForm.direction}
-                            onChange={(e) => setNettingForm({ ...nettingForm, direction: e.target.value })}
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
-                          >
-                            <option value="customer_reduces_supplier">
-                              تخفيض رصيد العميل ورصيد المورد معاً (مقاصة متبادلة)
-                            </option>
-                            <option value="supplier_to_customer_debit">
-                              ترحيل مقاصة لزيادة مديونية العميل مقابل المورد
-                            </option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">مبلغ المقاصة (ج.م)</label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0.01"
-                            required
-                            value={nettingForm.amount}
-                            onChange={(e) => setNettingForm({ ...nettingForm, amount: e.target.value })}
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">تاريخ المقاصة</label>
-                          <input
-                            type="date"
-                            value={nettingForm.date}
-                            onChange={(e) => setNettingForm({ ...nettingForm, date: e.target.value })}
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                          />
-                        </div>
-
-                        <div>
-                          <button
-                            type="submit"
-                            className="w-full py-2 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold"
-                          >
-                            تسجيل قيد المقاصة
-                          </button>
-                        </div>
-                      </div>
-
-                      <input
-                        type="text"
-                        value={nettingForm.notes}
-                        onChange={(e) => setNettingForm({ ...nettingForm, notes: e.target.value })}
-                        placeholder="بيان أو مرجع اتفاق المقاصة..."
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                      />
-
-                      {nettingEntries.length > 0 && (
+                    {nettingEntries.length > 0 && (
+                      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+                        <h3 className="text-sm font-extrabold text-slate-800">
+                          سجل قيود المقاصة السابقة (للمرجعية فقط — الحسابات الآن مرتبطة تلقائياً)
+                        </h3>
                         <div className="overflow-x-auto border border-slate-200 rounded-xl">
                           <table className="w-full text-xs text-right">
                             <thead className="bg-slate-50 text-slate-700 font-bold">
@@ -7854,8 +9031,8 @@ const App = () => {
                             </tbody>
                           </table>
                         </div>
-                      )}
-                    </form>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -8138,7 +9315,7 @@ const App = () => {
                           : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                       }`}
                     >
-                      سجل الرقابة والحركات ({auditLogs.length})
+                      سجل الرقابة — آخر 20 يوم فقط ({recent20DaysAuditLogs.length})
                     </button>
                     <button
                       type="button"
@@ -8555,10 +9732,11 @@ const App = () => {
                     onChange={(e) => setItemEditModal({ ...itemEditModal, warehouse: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 font-semibold"
                   >
-                    <option value="raw_store">مخزن الخامات</option>
-                    <option value="semi_store">مخزن الإنتاج / النصف مصنع</option>
-                    <option value="finished_store">مخزن التام</option>
-                    <option value="commercial_store">مخزن التجاري</option>
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -8593,6 +9771,17 @@ const App = () => {
                     onChange={(e) => setItemEditModal({ ...itemEditModal, minStock: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300"
                   />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">نوع التسوية</label>
+                  <select
+                    value={itemEditModal.adjustmentType || "adjustment"}
+                    onChange={(e) => setItemEditModal({ ...itemEditModal, adjustmentType: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-semibold"
+                  >
+                    <option value="adjustment">تسوية جردية / تعديل رصيد</option>
+                    <option value="waste">هالك / تالف (يُحسب في كارتة الصنف)</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">سبب التسوية / الملاحظات</label>
@@ -8912,7 +10101,7 @@ const App = () => {
                             <tr key={idx}>
                               <td className="border border-black p-1.5 font-bold">{p.name}</td>
                               <td className="border border-black p-1.5">{ITEM_TYPE_LABELS[p.itemType] || ""}</td>
-                              <td className="border border-black p-1.5">{WAREHOUSE_LABELS[p.warehouse] || ""}</td>
+                              <td className="border border-black p-1.5">{getWarehouseName(p.warehouse)}</td>
                               <td className="border border-black p-1.5">
                                 {q} {p.unit}
                               </td>
