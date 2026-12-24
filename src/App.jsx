@@ -223,14 +223,16 @@ const INITIAL_WAREHOUSES = [
 ];
 
 const AUDIT_RETENTION_DAYS = 20;
-const getAuditCutoffDateStr = () => {
+const getDaysAgoDateStr = (daysAgo) => {
   const d = new Date();
-  d.setDate(d.getDate() - (AUDIT_RETENTION_DAYS - 1));
+  d.setDate(d.getDate() - daysAgo);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 };
+const getAuditCutoffDateStr = () => getDaysAgoDateStr(AUDIT_RETENTION_DAYS - 1);
+const getVoucherListCutoffDateStr = () => getDaysAgoDateStr(29);
 const pruneAuditLogsToLast20Days = (logs = []) => {
   if (!Array.isArray(logs)) return [];
   const cutoff = getAuditCutoffDateStr();
@@ -450,6 +452,8 @@ const App = () => {
   const [stockCardDateFrom, setStockCardDateFrom] = useState("");
   const [stockCardDateTo, setStockCardDateTo] = useState("");
   const [showExpenseTreePanel, setShowExpenseTreePanel] = useState(false);
+  const [voucherListFilterMode, setVoucherListFilterMode] = useState("day");
+  const [voucherListFilterDate, setVoucherListFilterDate] = useState(todayStr());
   const [invoiceProductSearch, setInvoiceProductSearch] = useState("");
   const [editingInvoiceItemIdx, setEditingInvoiceItemIdx] = useState(null);
   const [statementJointKey, setStatementJointKey] = useState("");
@@ -4330,6 +4334,15 @@ const App = () => {
     return matchDate && matchUser;
   });
 
+  const voucher30DayCutoff = getVoucherListCutoffDateStr();
+  const vouchersLast30Days = vouchers.filter(
+    (v) => v && v.date && v.date >= voucher30DayCutoff
+  );
+  const displayedVouchers =
+    voucherListFilterMode === "day"
+      ? vouchersLast30Days.filter((v) => v.date === (voucherListFilterDate || todayStr()))
+      : vouchersLast30Days;
+
   const customerStatementData = buildPartyStatement(
     "customer",
     statementCustomerId || customers[0]?.id || ""
@@ -7379,8 +7392,60 @@ const App = () => {
                 )}
 
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-                  <div className="pt-0">
-                    <h4 className="text-xs font-extrabold text-slate-800 mb-2">السندات المسجلة (طباعة / تعديل / حذف)</h4>
+                  <div className="pt-0 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-extrabold text-slate-800">
+                          السندات المسجلة (طباعة / تعديل / حذف) — ({displayedVouchers.length})
+                        </h4>
+                        <p className="text-[11px] text-slate-500">
+                          يعرض السندات خلال آخر 30 يوماً فقط لتخفيف الذاكرة وتسريع الموقع (مع بقاء الأرصدة والكشوفات كاملة)
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setVoucherListFilterMode("day")}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
+                            voucherListFilterMode === "day"
+                              ? "bg-slate-900 text-white"
+                              : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                          }`}
+                        >
+                          تاريخ اليوم المحدد
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVoucherListFilterMode("month")}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
+                            voucherListFilterMode === "month"
+                              ? "bg-emerald-700 text-white"
+                              : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                          }`}
+                        >
+                          كل الأيام (آخر شهر فقط)
+                        </button>
+                        {voucherListFilterMode === "day" && (
+                          <>
+                            <input
+                              type="date"
+                              min={voucher30DayCutoff}
+                              max={todayStr()}
+                              value={voucherListFilterDate}
+                              onChange={(e) => setVoucherListFilterDate(e.target.value)}
+                              className="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setVoucherListFilterDate(todayStr())}
+                              className="px-2.5 py-1.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-bold"
+                            >
+                              اليوم
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
                     <div className="overflow-x-auto border border-slate-200 rounded-xl">
                       <table className="w-full text-xs text-right">
                         <thead className="bg-slate-50 text-slate-700 font-bold">
@@ -7395,7 +7460,16 @@ const App = () => {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {vouchers.map((v) => (
+                          {displayedVouchers.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="p-4 text-center text-slate-400">
+                                {voucherListFilterMode === "day"
+                                  ? `لا توجد سندات مسجلة بتاريخ ${voucherListFilterDate || todayStr()} (ضمن آخر 30 يوماً)`
+                                  : "لا توجد سندات مسجلة خلال آخر 30 يوماً"}
+                              </td>
+                            </tr>
+                          ) : (
+                          displayedVouchers.map((v) => (
                             <tr key={v.id}>
                               <td className="p-2 font-bold">{v.id}</td>
                               <td className="p-2">
@@ -7453,7 +7527,8 @@ const App = () => {
                                 </button>
                               </td>
                             </tr>
-                          ))}
+                          ))
+                          )}
                         </tbody>
                       </table>
                     </div>
