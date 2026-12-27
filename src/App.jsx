@@ -461,6 +461,8 @@ const App = () => {
 
   const [partners, setPartners] = useState([]);
   const [partnerTransactions, setPartnerTransactions] = useState([]);
+  const [cheques, setCheques] = useState([]);
+  const [chequeFilterStatus, setChequeFilterStatus] = useState("ALL");
 
   const latestStateRef = useRef({});
   latestStateRef.current = {
@@ -485,6 +487,7 @@ const App = () => {
     balanceSheetConfig,
     partners,
     partnerTransactions,
+    cheques,
   };
 
   const [printModal, setPrintModal] = useState({
@@ -571,6 +574,9 @@ const App = () => {
     amount: "",
     date: todayStr(),
     notes: "",
+    chequeNumber: "",
+    bankName: "",
+    chequeDueDate: todayStr(),
   });
 
   const [newProductForm, setNewProductForm] = useState({
@@ -709,6 +715,7 @@ const App = () => {
         }
         if (Array.isArray(data.partners)) setPartners(data.partners);
         if (Array.isArray(data.partnerTransactions)) setPartnerTransactions(data.partnerTransactions);
+        if (Array.isArray(data.cheques)) setCheques(data.cheques);
       },
       (error) => {
         console.error("خطأ في الاستماع للتحديثات السحابية:", error);
@@ -1397,22 +1404,48 @@ const App = () => {
     if (inv.partyType === "customer") {
       const cust = updatedCustomers.find((c) => c.id === inv.partyId);
       if (cust) {
-        previousBalance = Number(cust.balance || 0);
-        newBalance =
+        const custPrev = Number(cust.balance || 0);
+        const custNew =
           inv.kind === "sale"
-            ? Number((previousBalance + netDelta).toFixed(2))
-            : Number((previousBalance - netDelta).toFixed(2));
-        cust.balance = newBalance;
+            ? Number((custPrev + netDelta).toFixed(2))
+            : Number((custPrev - netDelta).toFixed(2));
+        cust.balance = custNew;
+        const linkedSupp = updatedSuppliers.find(
+          (s) =>
+            (s.name || "").trim().toLowerCase() === (cust.name || "").trim().toLowerCase() &&
+            (cust.isSupplier || s.isCustomer)
+        );
+        if (linkedSupp) {
+          const suppBal = Number(linkedSupp.balance || 0);
+          previousBalance = Number((custPrev - suppBal).toFixed(2));
+          newBalance = Number((custNew - suppBal).toFixed(2));
+        } else {
+          previousBalance = custPrev;
+          newBalance = custNew;
+        }
       }
     } else if (inv.partyType === "supplier") {
       const supp = updatedSuppliers.find((s) => s.id === inv.partyId);
       if (supp) {
-        previousBalance = Number(supp.balance || 0);
-        newBalance =
+        const suppPrev = Number(supp.balance || 0);
+        const suppNew =
           inv.kind === "purchase"
-            ? Number((previousBalance + netDelta).toFixed(2))
-            : Number((previousBalance - netDelta).toFixed(2));
-        supp.balance = newBalance;
+            ? Number((suppPrev + netDelta).toFixed(2))
+            : Number((suppPrev - netDelta).toFixed(2));
+        supp.balance = suppNew;
+        const linkedCust = updatedCustomers.find(
+          (c) =>
+            (c.name || "").trim().toLowerCase() === (supp.name || "").trim().toLowerCase() &&
+            (supp.isCustomer || c.isSupplier)
+        );
+        if (linkedCust) {
+          const custBal = Number(linkedCust.balance || 0);
+          previousBalance = Number((suppPrev - custBal).toFixed(2));
+          newBalance = Number((suppNew - custBal).toFixed(2));
+        } else {
+          previousBalance = suppPrev;
+          newBalance = suppNew;
+        }
       }
     }
 
@@ -1570,6 +1603,7 @@ const App = () => {
   };
 
   const getVoucherTypeLabel = (type) => {
+    if (type === "cheque_receipt") return "تحصيل من عميل بشيك";
     if (type === "receipt") return "سند تحصيل من عميل";
     if (type === "customer_payout") return "سند صرف / سحب للعميل (سلفة)";
     if (type === "payment") return "سند سداد لمورد";
@@ -1685,11 +1719,164 @@ const App = () => {
     };
   };
 
+  const getChequeDaysRemaining = (dueDateStr) => {
+    if (!dueDateStr) return null;
+    const today = new Date(`${todayStr()}T00:00:00`);
+    const due = new Date(`${dueDateStr}T00:00:00`);
+    if (Number.isNaN(due.getTime())) return null;
+    return Math.round((due.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+  };
+
+  const upcomingCheques = useMemo(() => {
+    return cheques
+      .filter((ch) => ch.status === "pending")
+      .map((ch) => ({ ...ch, daysLeft: getChequeDaysRemaining(ch.dueDate) }))
+      .filter((ch) => ch.daysLeft !== null && ch.daysLeft <= 3)
+      .sort((a, b) => a.daysLeft - b.daysLeft);
+  }, [cheques]);
+
+  const handleCollectCheque = async (ch) => {
+    if (!ch || ch.status !== "pending") return;
+    const cust = customers.find((c) => c.id === ch.customerId);
+    const vchDraft = {
+      id: `VCH-${Date.now().toString().slice(-6)}`,
+      type: "receipt",
+      partyType: "customer",
+      partyId: ch.customerId,
+      partyName: cust?.name || ch.customerName || "",
+      expenseCategory: "",
+      expenseType: "",
+      treasury: ch.treasuryId || "bank",
+      amount: Number(ch.amount || 0),
+      date: todayStr(),
+      time: nowTimeStr(),
+      notes: `تحصيل شيك رقم ${ch.chequeNumber} — بنك ${ch.bankName}${ch.notes ? ` (${ch.notes})` : ""}`,
+      createdBy: currentUser?.name || "مستخدم",
+      status: "active",
+    };
+
+    const applied = applyVoucherImpact(vchDraft, {
+      nextTreasuriesList: treasuriesList,
+      nextCustomers: customers,
+      nextSuppliers: suppliers,
+    });
+    const nextVouchers = [applied.finalVoucher, ...vouchers];
+    const nextCheques = cheques.map((item) =>
+      item.id === ch.id
+        ? {
+            ...item,
+            status: "collected",
+            collectedDate: todayStr(),
+            voucherId: applied.finalVoucher.id,
+          }
+        : item
+    );
+    const nextAudit = appendAuditLog(
+      "تحصيل شيك",
+      `تم تحصيل شيك رقم ${ch.chequeNumber} (${ch.customerName}) بمبلغ ${Number(ch.amount || 0).toLocaleString()} ج.م وإيداعه في ${formatTreasuryLabel(ch.treasuryId || "bank")}`,
+      Number(ch.amount || 0),
+      false
+    );
+
+    setTreasuriesList(applied.nextTreasuriesList);
+    setCustomers(applied.nextCustomers);
+    setSuppliers(applied.nextSuppliers);
+    setVouchers(nextVouchers);
+    setCheques(nextCheques);
+    setAuditLogs(nextAudit);
+
+    await persistCloudState({
+      treasuriesList: applied.nextTreasuriesList,
+      customers: applied.nextCustomers,
+      suppliers: applied.nextSuppliers,
+      vouchers: nextVouchers,
+      cheques: nextCheques,
+      auditLogs: nextAudit,
+    });
+    showToast(`تم تحصيل الشيك رقم ${ch.chequeNumber} وإضافته إلى ${formatTreasuryLabel(ch.treasuryId || "bank")}.`);
+  };
+
+  const handleBounceCheque = async (ch) => {
+    if (!ch || ch.status !== "pending") return;
+    const nextCheques = cheques.map((item) =>
+      item.id === ch.id ? { ...item, status: "bounced", bouncedDate: todayStr() } : item
+    );
+    const nextAudit = appendAuditLog(
+      "ارتجاع شيك",
+      `تم تسجيل ارتجاع شيك رقم ${ch.chequeNumber} (${ch.customerName}) بمبلغ ${Number(ch.amount || 0).toLocaleString()} ج.م`,
+      Number(ch.amount || 0),
+      true
+    );
+    setCheques(nextCheques);
+    setAuditLogs(nextAudit);
+    await persistCloudState({ cheques: nextCheques, auditLogs: nextAudit });
+    showToast(`تم تسجيل الشيك رقم ${ch.chequeNumber} كمرتجع.`, "warning");
+  };
+
+  const handleDeleteCheque = async (ch) => {
+    if (!ch) return;
+    const nextCheques = cheques.filter((item) => item.id !== ch.id);
+    setCheques(nextCheques);
+    await persistCloudState({ cheques: nextCheques });
+    showToast(`تم حذف سجل الشيك رقم ${ch.chequeNumber}.`);
+  };
+
   const handleSaveVoucher = async (e) => {
     e.preventDefault();
     const amount = Number(voucherForm.amount || 0);
     if (amount <= 0) {
       showToast("يرجى إدخال مبلغ صحيح أكبر من صفر.", "error");
+      return;
+    }
+
+    if (voucherForm.type === "cheque_receipt" && !editingVoucherId) {
+      const chequeNumber = (voucherForm.chequeNumber || "").trim();
+      const bankName = (voucherForm.bankName || "").trim();
+      const dueDate = voucherForm.chequeDueDate || "";
+      if (!chequeNumber || !bankName || !dueDate) {
+        showToast("يرجى إدخال رقم الشيك واسم البنك وتاريخ الاستحقاق.", "error");
+        return;
+      }
+      const cust = customers.find((c) => c.id === voucherForm.partyId) || activeCustomers[0];
+      if (!cust) {
+        showToast("يرجى اختيار عميل صالح.", "error");
+        return;
+      }
+      const newCheque = {
+        id: `CHQ-${Date.now().toString().slice(-6)}`,
+        voucherId: null,
+        customerId: cust.id,
+        customerName: cust.name,
+        amount,
+        chequeNumber,
+        bankName,
+        issueDate: voucherForm.date || todayStr(),
+        dueDate,
+        treasuryId: voucherForm.treasury || "bank",
+        status: "pending",
+        notes: (voucherForm.notes || "").trim(),
+        createdAt: `${todayStr()} ${nowTimeStr()}`,
+        createdBy: currentUser?.name || "مستخدم",
+      };
+      const nextCheques = [newCheque, ...cheques];
+      const nextAudit = appendAuditLog(
+        "استلام شيك من عميل",
+        `تسجيل شيك رقم ${chequeNumber} (${cust.name}) — بنك ${bankName} — استحقاق ${dueDate} بمبلغ ${amount.toLocaleString()} ج.م`,
+        amount,
+        false
+      );
+      setCheques(nextCheques);
+      setAuditLogs(nextAudit);
+      await persistCloudState({ cheques: nextCheques, auditLogs: nextAudit });
+      setVoucherForm((prev) => ({
+        ...prev,
+        amount: "",
+        notes: "",
+        chequeNumber: "",
+        bankName: "",
+        chequeDueDate: todayStr(),
+      }));
+      showToast(`تم تسجيل الشيك رقم ${chequeNumber} في قائمة الشيكات (تحت التحصيل).`);
       return;
     }
 
@@ -2034,7 +2221,11 @@ const App = () => {
     const itemType = newProductForm.itemType || (newProductForm.store === "raw" ? "raw" : "finished");
     const warehouse = newProductForm.warehouse || getDefaultWarehouseForType(itemType);
     const storeBucket = itemType === "raw" ? "raw" : "finished";
-    const unitCostVal = Number(newProductForm.costPrice || newProductForm.price || 0);
+    const unitCostVal = Number(newProductForm.costPrice || 0);
+    const salePriceVal =
+      newProductForm.price !== "" && newProductForm.price !== null && newProductForm.price !== undefined && Number(newProductForm.price) > 0
+        ? Number(newProductForm.price)
+        : unitCostVal;
 
     const entry = {
       id: `${storeBucket === "finished" ? "fg" : "rm"}-${Date.now()}`,
@@ -2045,7 +2236,7 @@ const App = () => {
       openingStock,
       stock: openingStock,
       minStock: Number(newProductForm.minStock || 0),
-      price: Number(newProductForm.price || unitCostVal || 0),
+      price: salePriceVal,
       unitCost: unitCostVal,
       archived: false,
     };
@@ -2629,6 +2820,32 @@ const App = () => {
       if (editingTreasuryId === id) setEditingTreasuryId(null);
       await persistCloudState({ treasuriesList: nextList, auditLogs: nextAudit });
       showToast(`تم حذف (${targetTr.name}) بنجاح.`, "warning");
+    } else if (kind === "party") {
+      const { partyKind, partyName } = deleteConfirm;
+      if (partyKind === "customer") {
+        const nextCustomers = customers.filter((c) => c.id !== id);
+        const nextAudit = appendAuditLog(
+          "حذف عميل",
+          `تم حذف العميل (${partyName || id}) لعدم وجود قيود مرتبطة به`,
+          0,
+          true
+        );
+        setCustomers(nextCustomers);
+        setAuditLogs(nextAudit);
+        await persistCloudState({ customers: nextCustomers, auditLogs: nextAudit });
+      } else {
+        const nextSuppliers = suppliers.filter((s) => s.id !== id);
+        const nextAudit = appendAuditLog(
+          "حذف مورد",
+          `تم حذف المورد (${partyName || id}) لعدم وجود قيود مرتبطة به`,
+          0,
+          true
+        );
+        setSuppliers(nextSuppliers);
+        setAuditLogs(nextAudit);
+        await persistCloudState({ suppliers: nextSuppliers, auditLogs: nextAudit });
+      }
+      showToast("تم حذف الحساب لعدم وجود قيود مرتبطة به.");
     }
   };
 
@@ -2742,10 +2959,17 @@ const App = () => {
     if (!newPartyForm.name.trim()) return;
     const openingCust = Number(newPartyForm.openingCustomerBalance || 0);
     const openingSupp = Number(newPartyForm.openingSupplierBalance || 0);
+    const effectiveKind = editingPartyId
+      ? newPartyForm.kind
+      : accountsViewMode === "suppliers"
+      ? "supplier"
+      : accountsViewMode === "joint"
+      ? "joint"
+      : "customer";
     const isCust =
-      newPartyForm.kind === "joint" ? true : newPartyForm.kind === "customer" ? true : Boolean(newPartyForm.isCustomer);
+      effectiveKind === "joint" ? true : effectiveKind === "customer" ? true : false;
     const isSupp =
-      newPartyForm.kind === "joint" ? true : newPartyForm.kind === "supplier" ? true : Boolean(newPartyForm.isSupplier);
+      effectiveKind === "joint" ? true : effectiveKind === "supplier" ? true : false;
 
     if (!isCust && !isSupp) {
       showToast("يرجى تفعيل صفة عميل أو مورد أو كليهما.", "error");
@@ -2859,17 +3083,23 @@ const App = () => {
       suppliers: nextSuppliers,
     });
 
+    const resetKind =
+      accountsViewMode === "suppliers"
+        ? "supplier"
+        : accountsViewMode === "joint"
+        ? "joint"
+        : "customer";
     setNewPartyForm({
-      kind: "customer",
-      isCustomer: true,
-      isSupplier: false,
+      kind: resetKind,
+      isCustomer: resetKind === "customer" || resetKind === "joint",
+      isSupplier: resetKind === "supplier" || resetKind === "joint",
       name: "",
       category: "",
       phone: "",
       openingCustomerBalance: 0,
       openingSupplierBalance: 0,
     });
-    showToast("تمت إضافة الحساب بالصفة المحددة وأرصدته المستقلة.");
+    showToast("تمت إضافة الحساب بنجاح.");
   };
 
   const handleExecuteNetting = async (e) => {
@@ -2980,7 +3210,86 @@ const App = () => {
     showToast("تم تحديث حالة الأرشفة / الإيقاف للحساب.");
   };
 
-  const handleDeleteParty = async (kind, party) => {
+  const handleConvertToJoint = async (sourceKind, party) => {
+    const key = (party.name || "").trim().toLowerCase();
+    if (!key) return;
+    let nextCustomers = customers.map((c) => ({ ...c }));
+    let nextSuppliers = suppliers.map((s) => ({ ...s }));
+
+    if (sourceKind === "customer") {
+      nextCustomers = nextCustomers.map((c) =>
+        c.id === party.id ? { ...c, isCustomer: true, isSupplier: true } : c
+      );
+      const existingSuppIdx = nextSuppliers.findIndex(
+        (s) => (s.name || "").trim().toLowerCase() === key
+      );
+      if (existingSuppIdx >= 0) {
+        nextSuppliers[existingSuppIdx] = {
+          ...nextSuppliers[existingSuppIdx],
+          isCustomer: true,
+          isSupplier: true,
+        };
+      } else {
+        nextSuppliers.push({
+          id: `s-${Date.now()}`,
+          name: party.name,
+          category: party.category || "",
+          phone: party.phone || "",
+          isCustomer: true,
+          isSupplier: true,
+          openingBalance: 0,
+          openingSupplierBalance: 0,
+          balance: 0,
+          archived: Boolean(party.archived),
+        });
+      }
+    } else {
+      nextSuppliers = nextSuppliers.map((s) =>
+        s.id === party.id ? { ...s, isCustomer: true, isSupplier: true } : s
+      );
+      const existingCustIdx = nextCustomers.findIndex(
+        (c) => (c.name || "").trim().toLowerCase() === key
+      );
+      if (existingCustIdx >= 0) {
+        nextCustomers[existingCustIdx] = {
+          ...nextCustomers[existingCustIdx],
+          isCustomer: true,
+          isSupplier: true,
+        };
+      } else {
+        nextCustomers.push({
+          id: `c-${Date.now()}`,
+          name: party.name,
+          category: party.category || "",
+          phone: party.phone || "",
+          isCustomer: true,
+          isSupplier: true,
+          openingBalance: 0,
+          openingCustomerBalance: 0,
+          balance: 0,
+          archived: Boolean(party.archived),
+        });
+      }
+    }
+
+    const nextAudit = appendAuditLog(
+      "تحويل لحساب مشترك",
+      `تم تحويل (${party.name}) إلى حساب مشترك (عميل + مورد)`,
+      0,
+      true
+    );
+    setCustomers(nextCustomers);
+    setSuppliers(nextSuppliers);
+    setAuditLogs(nextAudit);
+    await persistCloudState({
+      customers: nextCustomers,
+      suppliers: nextSuppliers,
+      auditLogs: nextAudit,
+    });
+    showToast(`تم تحويل (${party.name}) إلى حساب مشترك (عميل + مورد) بنجاح.`);
+  };
+
+  const handleDeleteParty = (kind, party) => {
     const hasInvoices = invoices.some((inv) => inv.partyId === party.id);
     const hasVouchers = vouchers.some((v) => v.partyId === party.id);
     if (hasInvoices || hasVouchers || Number(party.balance || 0) !== 0) {
@@ -2990,16 +3299,13 @@ const App = () => {
       );
       return;
     }
-    if (kind === "customer") {
-      const nextCustomers = customers.filter((c) => c.id !== party.id);
-      setCustomers(nextCustomers);
-      await persistCloudState({ customers: nextCustomers });
-    } else {
-      const nextSuppliers = suppliers.filter((s) => s.id !== party.id);
-      setSuppliers(nextSuppliers);
-      await persistCloudState({ suppliers: nextSuppliers });
-    }
-    showToast("تم حذف الحساب لعدم وجود قيود مرتبطة به.");
+    setDeleteConfirm({
+      kind: "party",
+      partyKind: kind,
+      id: party.id,
+      partyName: party.name,
+      label: `${kind === "customer" ? "العميل" : "المورد"}: ${party.name}`,
+    });
   };
 
   const handleSaveUser = async (e) => {
@@ -3135,6 +3441,7 @@ const App = () => {
     const entries = [];
     const openingBal = Number(party.openingBalance || 0);
     if (openingBal !== 0) {
+      const isSupplierSide = partyType === "supplier";
       entries.push({
         id: "OPENING",
         rowType: "opening",
@@ -3142,8 +3449,20 @@ const App = () => {
         time: "00:00:00",
         description: "رصيد أول المدة",
         paymentChannel: "—",
-        debit: openingBal > 0 ? openingBal : 0,
-        credit: openingBal < 0 ? Math.abs(openingBal) : 0,
+        debit: isSupplierSide
+          ? openingBal < 0
+            ? Math.abs(openingBal)
+            : 0
+          : openingBal > 0
+          ? openingBal
+          : 0,
+        credit: isSupplierSide
+          ? openingBal > 0
+            ? openingBal
+            : 0
+          : openingBal < 0
+          ? Math.abs(openingBal)
+          : 0,
         lineItems: [],
       });
     }
@@ -3276,7 +3595,10 @@ const App = () => {
     const flatRows = [];
 
     combined.forEach((r) => {
-      running = Number((running + r.debit - r.credit).toFixed(2));
+      running =
+        partyType === "supplier"
+          ? Number((running + r.credit - r.debit).toFixed(2))
+          : Number((running + r.debit - r.credit).toFixed(2));
       flatRows.push({ ...r, balance: running });
 
       if (r.rowType === "invoice" && Array.isArray(r.lineItems) && r.lineItems.length > 0) {
@@ -4303,7 +4625,26 @@ const App = () => {
   );
   const effectivePaid =
     invoiceForm.paymentMethod === "credit" ? 0 : Math.max(0, Number(invoiceForm.paidAmount || 0));
-  const previewPrevBalance = Number(selectedPartyObj?.balance || 0);
+  const previewIsJoint = Boolean(
+    selectedPartyObj &&
+      jointAccounts.some(
+        (j) =>
+          (j.customerObj && j.customerObj.id === selectedPartyObj.id) ||
+          (j.supplierObj && j.supplierObj.id === selectedPartyObj.id)
+      )
+  );
+  const previewJointObj = previewIsJoint
+    ? jointAccounts.find(
+        (j) =>
+          (j.customerObj && j.customerObj.id === selectedPartyObj.id) ||
+          (j.supplierObj && j.supplierObj.id === selectedPartyObj.id)
+      )
+    : null;
+  const previewPrevBalance = previewJointObj
+    ? invoiceForm.kind === "sale" || invoiceForm.kind === "sale_return"
+      ? Number((Number(previewJointObj.customerObj?.balance || 0) - Number(previewJointObj.supplierObj?.balance || 0)).toFixed(2))
+      : Number((Number(previewJointObj.supplierObj?.balance || 0) - Number(previewJointObj.customerObj?.balance || 0)).toFixed(2))
+    : Number(selectedPartyObj?.balance || 0);
   const previewNewBalance =
     invoiceForm.kind === "sale" || invoiceForm.kind === "purchase"
       ? Number((previewPrevBalance + (invoiceSubtotal - effectivePaid)).toFixed(2))
@@ -4553,7 +4894,12 @@ const App = () => {
                     }`}
                   >
                     <Icon name={item.icon} className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate flex-1">{item.label}</span>
+                    {item.id === "treasury" && upcomingCheques.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold">
+                        {upcomingCheques.length}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -4563,6 +4909,37 @@ const App = () => {
           <main className="lg:col-span-9 xl:col-span-10 space-y-6">
             {activeTab === "dashboard" && (
               <div className="space-y-6">
+                {upcomingCheques.length > 0 && (
+                  <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-amber-900 font-extrabold text-sm">
+                        <Icon name="BellRing" className="w-4 h-4 text-red-600" />
+                        <span>تنبيه شيكات اقترب موعد استحقاقها ({upcomingCheques.length})</span>
+                      </div>
+                      <div className="text-xs text-amber-800 space-y-0.5">
+                        {upcomingCheques.slice(0, 3).map((ch) => (
+                          <div key={ch.id}>
+                            شيك رقم <strong>{ch.chequeNumber}</strong> — {ch.customerName} — {Number(ch.amount || 0).toLocaleString()} ج.م —{" "}
+                            <span className={ch.daysLeft < 0 ? "text-red-700 font-extrabold" : "font-bold"}>
+                              {ch.daysLeft < 0
+                                ? `متأخر منذ ${Math.abs(ch.daysLeft)} يوم`
+                                : ch.daysLeft === 0
+                                ? "يستحق اليوم!"
+                                : `باقي ${ch.daysLeft} يوم (${ch.dueDate})`}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("treasury")}
+                      className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold"
+                    >
+                      عرض قائمة الشيكات
+                    </button>
+                  </div>
+                )}
                 <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-extrabold text-slate-900">الفترة الزمنية للإحصائيات والتقارير</h2>
@@ -5996,6 +6373,17 @@ const App = () => {
                   </div>
 
                   <div>
+                    <label className="block text-xs font-bold text-indigo-800 mb-1">سعر البيع المقترح</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={newProductForm.price}
+                      onChange={(e) => setNewProductForm({ ...newProductForm, price: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-indigo-300 bg-indigo-50/40 text-xs font-bold"
+                    />
+                  </div>
+
+                  <div>
                     <button
                       type="submit"
                       className="w-full py-2 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
@@ -6048,9 +6436,10 @@ const App = () => {
                         onClick={() =>
                           exportToExcelCSV(
                             `inventory-balances-${todayStr()}`,
-                            ["الصنف", "التصنيف", "المخزن", "الوحدة", "الرصيد", "تكلفة الوحدة", "القيمة الإجمالية"],
+                            ["الصنف", "التصنيف", "المخزن", "الوحدة", "الرصيد", "تكلفة الوحدة", "سعر البيع المقترح", "القيمة الإجمالية"],
                             displayedInventoryList.map((p) => {
                               const c = Number(p.unitCost ?? p.price ?? 0);
+                              const sp = Number(p.price ?? c ?? 0);
                               const q = Number(p.stock || 0);
                               return [
                                 p.name,
@@ -6059,6 +6448,7 @@ const App = () => {
                                 p.unit,
                                 q,
                                 c,
+                                sp,
                                 Number((q * c).toFixed(2)),
                               ];
                             })
@@ -6080,6 +6470,7 @@ const App = () => {
                           <th className="p-2.5">المخزن</th>
                           <th className="p-2.5">الرصيد الحالي</th>
                           <th className="p-2.5">تكلفة الوحدة</th>
+                          <th className="p-2.5">سعر البيع المقترح</th>
                           <th className="p-2.5">القيمة الإجمالية</th>
                           <th className="p-2.5">الحد الأدنى</th>
                           <th className="p-2.5">إجراءات</th>
@@ -6088,7 +6479,7 @@ const App = () => {
                       <tbody className="divide-y divide-slate-100">
                         {displayedInventoryList.length === 0 ? (
                           <tr>
-                            <td colSpan={8} className="p-4 text-center text-slate-400">
+                            <td colSpan={9} className="p-4 text-center text-slate-400">
                               لا توجد أصناف مسجلة بعد
                             </td>
                           </tr>
@@ -6137,6 +6528,7 @@ const App = () => {
                                   {p.stock} {p.unit}
                                 </td>
                                 <td className="p-2.5 font-bold text-emerald-700">{unitC.toLocaleString()} ج.م</td>
+                                <td className="p-2.5 font-bold text-indigo-700">{Number(p.price ?? unitC ?? 0).toLocaleString()} ج.م</td>
                                 <td className="p-2.5 font-extrabold text-blue-700">{totalVal.toLocaleString()} ج.م</td>
                                 <td className="p-2.5">
                                   <input
@@ -6874,7 +7266,7 @@ const App = () => {
                           const nextType = e.target.value;
                           const firstActiveAcc = accountsTree.find((a) => a.active !== false);
                           const defaultParty =
-                            nextType === "receipt" || nextType === "customer_payout"
+                            nextType === "receipt" || nextType === "cheque_receipt" || nextType === "customer_payout"
                               ? activeCustomers[0]?.id || ""
                               : nextType === "payment" || nextType === "supplier_receipt"
                               ? activeSuppliers[0]?.id || ""
@@ -6885,6 +7277,7 @@ const App = () => {
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
                       >
                         <option value="receipt">تحصيل من عميل</option>
+                        <option value="cheque_receipt">تحصيل من عميل بشيك</option>
                         <option value="customer_payout">صرف نقدية / سحب للعميل (سلفة)</option>
                         <option value="payment">سداد لمورد</option>
                         <option value="supplier_receipt">قبض / استلام نقدية من مورد</option>
@@ -6895,7 +7288,7 @@ const App = () => {
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">
                         بحث سريع عن{" "}
-                        {voucherForm.type === "receipt" || voucherForm.type === "customer_payout"
+                        {voucherForm.type === "receipt" || voucherForm.type === "cheque_receipt" || voucherForm.type === "customer_payout"
                           ? "العميل"
                           : voucherForm.type === "payment" || voucherForm.type === "supplier_receipt"
                           ? "المورد"
@@ -6909,7 +7302,7 @@ const App = () => {
                             const q = e.target.value;
                             setVoucherPartySearch(q);
                             const ql = q.trim().toLowerCase();
-                            if (voucherForm.type === "receipt" || voucherForm.type === "customer_payout") {
+                            if (voucherForm.type === "receipt" || voucherForm.type === "cheque_receipt" || voucherForm.type === "customer_payout") {
                               const found = activeCustomers.filter(
                                 (c) =>
                                   (c.name || "").toLowerCase().includes(ql) ||
@@ -6943,7 +7336,7 @@ const App = () => {
                         onChange={(e) => setVoucherForm({ ...voucherForm, partyId: e.target.value })}
                         className="w-full px-3 py-2 rounded-xl border border-emerald-500 bg-white text-xs font-semibold"
                       >
-                        {(voucherForm.type === "receipt" || voucherForm.type === "customer_payout") &&
+                        {(voucherForm.type === "receipt" || voucherForm.type === "cheque_receipt" || voucherForm.type === "customer_payout") &&
                           activeCustomers
                             .filter((c) => {
                               const q = voucherPartySearch.trim().toLowerCase();
@@ -7035,6 +7428,43 @@ const App = () => {
                     </div>
                   </div>
 
+                  {voucherForm.type === "cheque_receipt" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-amber-50 border border-amber-200">
+                      <div>
+                        <label className="block text-xs font-bold text-amber-900 mb-1">رقم الشيك</label>
+                        <input
+                          type="text"
+                          required
+                          value={voucherForm.chequeNumber}
+                          onChange={(e) => setVoucherForm({ ...voucherForm, chequeNumber: e.target.value })}
+                          placeholder="مثال: 0045821"
+                          className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-amber-900 mb-1">اسم البنك المسحوب عليه</label>
+                        <input
+                          type="text"
+                          required
+                          value={voucherForm.bankName}
+                          onChange={(e) => setVoucherForm({ ...voucherForm, bankName: e.target.value })}
+                          placeholder="مثال: البنك الأهلي المصري"
+                          className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-amber-900 mb-1">تاريخ استحقاق الشيك</label>
+                        <input
+                          type="date"
+                          required
+                          value={voucherForm.chequeDueDate}
+                          onChange={(e) => setVoucherForm({ ...voucherForm, chequeDueDate: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-bold"
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-col sm:flex-row gap-3">
                     <input
                       type="text"
@@ -7047,10 +7477,188 @@ const App = () => {
                       type="submit"
                       className="px-6 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold"
                     >
-                      {editingVoucherId ? "حفظ تعديل السند" : "حفظ السند"}
+                      {editingVoucherId
+                        ? "حفظ تعديل السند"
+                        : voucherForm.type === "cheque_receipt"
+                        ? "حفظ الشيك (تحت التحصيل)"
+                        : "حفظ السند"}
                     </button>
                   </div>
                 </form>
+
+                {/* قائمة الشيكات ومواعيد الاستحقاق */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                        <span>قائمة الشيكات ومواعيد الاستحقاق</span>
+                        {upcomingCheques.length > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-extrabold">
+                            {upcomingCheques.length} تنبيه قريب/متأخر
+                          </span>
+                        )}
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        تحت التحصيل:{" "}
+                        <strong>
+                          {cheques.filter((c) => c.status === "pending").length} شيك
+                        </strong>{" "}
+                        بإجمالي{" "}
+                        <strong className="text-amber-800">
+                          {cheques
+                            .filter((c) => c.status === "pending")
+                            .reduce((s, c) => s + Number(c.amount || 0), 0)
+                            .toLocaleString()}{" "}
+                          ج.م
+                        </strong>
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        { id: "ALL", label: "الكل" },
+                        { id: "pending", label: "تحت التحصيل" },
+                        { id: "collected", label: "تم التحصيل" },
+                        { id: "bounced", label: "مرتجع" },
+                      ].map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setChequeFilterStatus(tab.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
+                            chequeFilterStatus === tab.id
+                              ? "bg-slate-900 text-white"
+                              : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-xs text-right">
+                      <thead className="bg-slate-100 text-slate-700 font-bold">
+                        <tr>
+                          <th className="p-2.5">رقم الشيك</th>
+                          <th className="p-2.5">العميل</th>
+                          <th className="p-2.5">البنك</th>
+                          <th className="p-2.5">المبلغ</th>
+                          <th className="p-2.5">تاريخ الاستحقاق</th>
+                          <th className="p-2.5">التنبيه / المدة</th>
+                          <th className="p-2.5">الحالة</th>
+                          <th className="p-2.5">إجراءات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {cheques.filter((c) => chequeFilterStatus === "ALL" || c.status === chequeFilterStatus).length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="p-4 text-center text-slate-400">
+                              لا توجد شيكات مسجلة حالياً
+                            </td>
+                          </tr>
+                        ) : (
+                          cheques
+                            .filter((c) => chequeFilterStatus === "ALL" || c.status === chequeFilterStatus)
+                            .sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || ""))
+                            .map((ch) => {
+                              const daysLeft = getChequeDaysRemaining(ch.dueDate);
+                              const isAlert = ch.status === "pending" && daysLeft !== null && daysLeft <= 3;
+                              return (
+                                <tr
+                                  key={ch.id}
+                                  className={
+                                    isAlert
+                                      ? "bg-red-50/70"
+                                      : ch.status === "collected"
+                                      ? "bg-emerald-50/40"
+                                      : ""
+                                  }
+                                >
+                                  <td className="p-2.5 font-extrabold">{ch.chequeNumber}</td>
+                                  <td className="p-2.5 font-bold">{ch.customerName}</td>
+                                  <td className="p-2.5">{ch.bankName}</td>
+                                  <td className="p-2.5 font-extrabold text-slate-900">
+                                    {Number(ch.amount || 0).toLocaleString()} ج.م
+                                  </td>
+                                  <td className="p-2.5 whitespace-nowrap">{ch.dueDate}</td>
+                                  <td className="p-2.5 whitespace-nowrap font-bold">
+                                    {ch.status === "pending" && daysLeft !== null ? (
+                                      <span
+                                        className={
+                                          daysLeft < 0
+                                            ? "text-red-700"
+                                            : daysLeft === 0
+                                            ? "text-amber-700"
+                                            : daysLeft <= 3
+                                            ? "text-amber-800"
+                                            : "text-slate-600"
+                                        }
+                                      >
+                                        {daysLeft < 0
+                                          ? `متأخر (${Math.abs(daysLeft)} يوم)`
+                                          : daysLeft === 0
+                                          ? "يستحق اليوم!"
+                                          : `باقي ${daysLeft} يوم`}
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-400">—</span>
+                                    )}
+                                  </td>
+                                  <td className="p-2.5">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        ch.status === "collected"
+                                          ? "bg-emerald-100 text-emerald-800"
+                                          : ch.status === "bounced"
+                                          ? "bg-red-100 text-red-700"
+                                          : "bg-amber-100 text-amber-800"
+                                      }`}
+                                    >
+                                      {ch.status === "collected"
+                                        ? "تم التحصيل"
+                                        : ch.status === "bounced"
+                                        ? "مرتجع"
+                                        : "تحت التحصيل"}
+                                    </span>
+                                  </td>
+                                  <td className="p-2.5 flex flex-wrap items-center gap-1.5">
+                                    {ch.status === "pending" && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleCollectCheque(ch)}
+                                          className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                                        >
+                                          تحصيل الشيك
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleBounceCheque(ch)}
+                                          className="px-2 py-1 rounded-lg bg-amber-100 text-amber-800 font-bold"
+                                        >
+                                          مرتجع
+                                        </button>
+                                      </>
+                                    )}
+                                    {ch.status !== "collected" && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteCheque(ch)}
+                                        className="px-2 py-1 rounded-lg bg-red-50 text-red-700 font-bold"
+                                      >
+                                        حذف
+                                      </button>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
 
                 <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -7543,7 +8151,17 @@ const App = () => {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setAccountsViewMode("customers")}
+                      onClick={() => {
+                        setAccountsViewMode("customers");
+                        if (!editingPartyId) {
+                          setNewPartyForm((prev) => ({
+                            ...prev,
+                            kind: "customer",
+                            isCustomer: true,
+                            isSupplier: false,
+                          }));
+                        }
+                      }}
                       className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
                         accountsViewMode === "customers"
                           ? "bg-emerald-700 text-white"
@@ -7554,7 +8172,17 @@ const App = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setAccountsViewMode("suppliers")}
+                      onClick={() => {
+                        setAccountsViewMode("suppliers");
+                        if (!editingPartyId) {
+                          setNewPartyForm((prev) => ({
+                            ...prev,
+                            kind: "supplier",
+                            isCustomer: false,
+                            isSupplier: true,
+                          }));
+                        }
+                      }}
                       className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
                         accountsViewMode === "suppliers"
                           ? "bg-blue-700 text-white"
@@ -7587,7 +8215,17 @@ const App = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setAccountsViewMode("joint")}
+                      onClick={() => {
+                        setAccountsViewMode("joint");
+                        if (!editingPartyId) {
+                          setNewPartyForm((prev) => ({
+                            ...prev,
+                            kind: "joint",
+                            isCustomer: true,
+                            isSupplier: true,
+                          }));
+                        }
+                      }}
                       className={`px-4 py-2 rounded-xl text-xs font-extrabold ${
                         accountsViewMode === "joint"
                           ? "bg-slate-900 text-white"
@@ -7606,7 +8244,13 @@ const App = () => {
                 >
                   <div className="flex items-center justify-between">
                     <h2 className="text-sm font-extrabold text-slate-900">
-                      {editingPartyId ? "تعديل بيانات الحساب" : "إضافة عميل / مورد / حساب مشترك (عميل ومورد)"}
+                      {editingPartyId
+                        ? "تعديل بيانات الحساب"
+                        : accountsViewMode === "suppliers"
+                        ? "إضافة مورد جديد"
+                        : accountsViewMode === "joint"
+                        ? "إضافة حساب مشترك (عميل + مورد)"
+                        : "إضافة عميل جديد"}
                     </h2>
                     {editingPartyId && (
                       <button
@@ -7631,28 +8275,7 @@ const App = () => {
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">صفة الحساب</label>
-                      <select
-                        disabled={Boolean(editingPartyId)}
-                        value={newPartyForm.kind}
-                        onChange={(e) => {
-                          const k = e.target.value;
-                          setNewPartyForm({
-                            ...newPartyForm,
-                            kind: k,
-                            isCustomer: k === "customer" || k === "joint",
-                            isSupplier: k === "supplier" || k === "joint",
-                          });
-                        }}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold disabled:bg-slate-100"
-                      >
-                        <option value="customer">عميل فقط</option>
-                        <option value="supplier">مورد فقط</option>
-                        <option value="joint">مشترك (عميل + مورد)</option>
-                      </select>
-                    </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
 
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">الاسم</label>
@@ -7842,15 +8465,58 @@ const App = () => {
                                       {c.archived ? "مؤرشف / موقوف" : "نشط"}
                                     </span>
                                   </td>
-                                  <td className="p-2.5 font-extrabold">{Number(c.balance || 0).toLocaleString()} ج.م</td>
+                                  <td className="p-2.5 font-extrabold">
+                                    {(() => {
+                                      const jointMatch = jointAccounts.find((j) => j.customerObj?.id === c.id);
+                                      if (!jointMatch) {
+                                        return `${Number(c.balance || 0).toLocaleString()} ج.م`;
+                                      }
+                                      const net = Number(
+                                        (Number(jointMatch.customerObj?.balance || 0) - Number(jointMatch.supplierObj?.balance || 0)).toFixed(2)
+                                      );
+                                      return (
+                                        <div>
+                                          <div className={net > 0 ? "text-red-700" : net < 0 ? "text-emerald-700" : "text-slate-700"}>
+                                            {net > 0
+                                              ? `صافي عليه: ${net.toLocaleString()} ج.م`
+                                              : net < 0
+                                              ? `صافي له: ${Math.abs(net).toLocaleString()} ج.م`
+                                              : "صافي خالص: 0 ج.م"}
+                                          </div>
+                                          <div className="text-[10px] font-semibold text-slate-500">
+                                            عميل: {Number(c.balance || 0).toLocaleString()} | مورد: {Number(jointMatch.supplierObj?.balance || 0).toLocaleString()}
+                                          </div>
+                                        </div>
+                                      );
+                                    })()}
+                                  </td>
                                   <td className="p-2.5 flex flex-wrap items-center gap-1.5">
                                     <button
                                       type="button"
-                                      onClick={() => { setStatementCustomerId(c.id); setStatementViewKind("customer"); setAccountsViewMode("statements"); }}
+                                      onClick={() => {
+                                        const jointMatch = jointAccounts.find((j) => j.customerObj?.id === c.id);
+                                        if (jointMatch) {
+                                          setStatementJointKey(jointMatch.key);
+                                          setStatementViewKind("joint");
+                                        } else {
+                                          setStatementCustomerId(c.id);
+                                          setStatementViewKind("customer");
+                                        }
+                                        setAccountsViewMode("statements");
+                                      }}
                                       className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold"
                                     >
                                       كشف الحساب
                                     </button>
+                                    {!jointAccounts.some((j) => j.customerObj?.id === c.id) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleConvertToJoint("customer", c)}
+                                        className="px-2 py-1 rounded-lg bg-purple-50 text-purple-800 font-bold"
+                                      >
+                                        تحويل لمشترك
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => handleStartEditParty("customer", c)}
@@ -7990,15 +8656,58 @@ const App = () => {
                                       {s.archived ? "مؤرشف / موقوف" : "نشط"}
                                     </span>
                                   </td>
-                                  <td className="p-2.5 font-extrabold">{Number(s.balance || 0).toLocaleString()} ج.م</td>
+                                  <td className="p-2.5 font-extrabold">
+                                    {(() => {
+                                      const jointMatch = jointAccounts.find((j) => j.supplierObj?.id === s.id);
+                                      if (!jointMatch) {
+                                        return `${Number(s.balance || 0).toLocaleString()} ج.م`;
+                                      }
+                                      const net = Number(
+                                        (Number(jointMatch.customerObj?.balance || 0) - Number(jointMatch.supplierObj?.balance || 0)).toFixed(2)
+                                      );
+                                      return (
+                                        <div>
+                                          <div className={net > 0 ? "text-red-700" : net < 0 ? "text-emerald-700" : "text-slate-700"}>
+                                            {net > 0
+                                              ? `صافي عليه: ${net.toLocaleString()} ج.م`
+                                              : net < 0
+                                              ? `صافي له: ${Math.abs(net).toLocaleString()} ج.م`
+                                              : "صافي خالص: 0 ج.م"}
+                                          </div>
+                                          <div className="text-[10px] font-semibold text-slate-500">
+                                            عميل: {Number(jointMatch.customerObj?.balance || 0).toLocaleString()} | مورد: {Number(s.balance || 0).toLocaleString()}
+                                          </div>
+                                        </div>
+                                      );
+                                    })()}
+                                  </td>
                                   <td className="p-2.5 flex flex-wrap items-center gap-1.5">
                                     <button
                                       type="button"
-                                      onClick={() => { setStatementSupplierId(s.id); setStatementViewKind("supplier"); setAccountsViewMode("statements"); }}
+                                      onClick={() => {
+                                        const jointMatch = jointAccounts.find((j) => j.supplierObj?.id === s.id);
+                                        if (jointMatch) {
+                                          setStatementJointKey(jointMatch.key);
+                                          setStatementViewKind("joint");
+                                        } else {
+                                          setStatementSupplierId(s.id);
+                                          setStatementViewKind("supplier");
+                                        }
+                                        setAccountsViewMode("statements");
+                                      }}
                                       className="px-2 py-1 rounded-lg bg-blue-50 text-blue-800 font-bold"
                                     >
                                       كشف الحساب
                                     </button>
+                                    {!jointAccounts.some((j) => j.supplierObj?.id === s.id) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleConvertToJoint("supplier", s)}
+                                        className="px-2 py-1 rounded-lg bg-purple-50 text-purple-800 font-bold"
+                                      >
+                                        تحويل لمشترك
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => handleStartEditParty("supplier", s)}
@@ -9837,6 +10546,16 @@ const App = () => {
                   />
                 </div>
                 <div>
+                  <label className="block font-bold text-indigo-800 mb-1">سعر البيع المقترح (ج.م)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={itemEditModal.price}
+                    onChange={(e) => setItemEditModal({ ...itemEditModal, price: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-indigo-300 bg-indigo-50/40 font-bold"
+                  />
+                </div>
+                <div>
                   <label className="block font-bold text-slate-700 mb-1">الحد الأدنى للتنبيه</label>
                   <input
                     type="number"
@@ -9897,7 +10616,9 @@ const App = () => {
               </div>
               <h3 className="text-base font-extrabold text-slate-900">تأكيد حذف {deleteConfirm.label}</h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                سيتم عكس أثر العملية على المخازن والخزينة والحسابات ونقل السجل إلى سجل المحذوفات مع إمكانية استرجاعه لاحقاً.
+                {deleteConfirm.kind === "party"
+                  ? "هل أنت متأكد من حذف هذا الحساب نهائياً؟ لا توجد عمليات أو أرصدة مرتبطة به حالياً."
+                  : "سيتم عكس أثر العملية على المخازن والخزينة والحسابات ونقل السجل إلى سجل المحذوفات مع إمكانية استرجاعه لاحقاً."}
               </p>
               <div className="flex items-center justify-center gap-3 pt-2">
                 <button
