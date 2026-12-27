@@ -14,7 +14,7 @@ const FACTORY_INFO = {
   taxCard: "142/5/00942/131/20/02",
   generalManager: "حمدي الفرجاني",
   financialManager: "محمود فوزي سالم",
-  copyright: "جميع الحقوق محفوظة للمهندس محمود فوزي سالم 01007895652",
+  copyright: "",
 };
 
 const SESSION_STORAGE_KEY = "qimma_erp_current_user";
@@ -89,6 +89,361 @@ const exportToExcelCSV = (filename, headers = [], rows = []) => {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+};
+
+const getStatementOperationRowStyle = (r) => {
+  if (r.rowType === "invoice_item") {
+    return { bg: "#F8FAFC", border: "#CBD5E1", label: "تفاصيل صنف" };
+  }
+  if (r.rowType === "opening") {
+    return { bg: "#E0E7FF", border: "#818CF8", label: "رصيد أول المدة" };
+  }
+  const desc = String(r.description || "");
+  if (r.rowType === "netting" || desc.includes("مقاصة")) {
+    return { bg: "#ECFEFF", border: "#06B6D4", label: "قيد مقاصة" };
+  }
+  if (desc.includes("مرتجع مبيعات")) {
+    return { bg: "#FFE4E6", border: "#F43F5E", label: "مرتجع مبيعات" };
+  }
+  if (desc.includes("مرتجع مشتريات") || desc.includes("مرتجع توريد")) {
+    return { bg: "#FFEDD5", border: "#F97316", label: "مرتجع مشتريات" };
+  }
+  if (desc.includes("فاتورة مبيعات")) {
+    return { bg: "#EFF6FF", border: "#3B82F6", label: "فاتورة مبيعات" };
+  }
+  if (desc.includes("فاتورة مشتريات") || desc.includes("فاتورة توريد")) {
+    return { bg: "#FEF3C7", border: "#F59E0B", label: "فاتورة مشتريات" };
+  }
+  if (
+    desc.includes("تحصيل") ||
+    desc.includes("قبض") ||
+    desc.includes("إيداع") ||
+    desc.includes("أرباح")
+  ) {
+    return { bg: "#ECFDF5", border: "#10B981", label: "تحصيل / قبض" };
+  }
+  if (desc.includes("سداد") || desc.includes("صرف") || desc.includes("سحب") || desc.includes("مسحوبات")) {
+    return { bg: "#F3E8FF", border: "#A855F7", label: "سداد / صرف" };
+  }
+  return { bg: "#FFFFFF", border: "#CBD5E1", label: "حركة" };
+};
+
+const formatNetBalanceLabel = (val, partyTypeLabel = "", includeCurrency = true) => {
+  const n = Number(val || 0);
+  const fmt = Math.abs(n).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const suffix = includeCurrency ? " ج.م" : "";
+  if (Math.abs(n) < 0.005) return `خالص (0.00${suffix})`;
+  const isCreditNatural =
+    partyTypeLabel.includes("مورد") && !partyTypeLabel.includes("مشترك")
+      ? true
+      : partyTypeLabel.includes("شريك");
+  if (isCreditNatural) {
+    return n > 0 ? `له ${fmt}${suffix}` : `عليه ${fmt}${suffix}`;
+  }
+  return n > 0 ? `عليه ${fmt}${suffix}` : `له ${fmt}${suffix}`;
+};
+
+const exportStatementToStyledExcel = ({
+  filename,
+  title,
+  partyName = "",
+  partyTypeLabel = "",
+  accentColor = "#065F46",
+  accentLight = "#ECFDF5",
+  headers = ["التاريخ", "البيان / العملية", "وسيلة السداد", "مدين", "دائن", "الرصيد التراكمي"],
+  rows = [],
+  finalBalance = null,
+}) => {
+  const esc = (v) =>
+    String(v ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  const fmtNum = (v) => {
+    if (v === null || v === undefined || v === "") return "";
+    const n = Number(v);
+    if (Number.isNaN(n)) return esc(v);
+    return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  const totalDebit = rows.reduce(
+    (s, r) => s + (r.rowType === "invoice_item" ? 0 : Number(r.debit || 0)),
+    0
+  );
+  const totalCredit = rows.reduce(
+    (s, r) => s + (r.rowType === "invoice_item" ? 0 : Number(r.credit || 0)),
+    0
+  );
+
+  const isCreditNatural =
+    (partyTypeLabel.includes("مورد") && !partyTypeLabel.includes("مشترك")) ||
+    partyTypeLabel.includes("شريك");
+
+  const netDiff = isCreditNatural
+    ? Number((totalCredit - totalDebit).toFixed(2))
+    : Number((totalDebit - totalCredit).toFixed(2));
+
+  const computedFinalBal =
+    finalBalance !== null && finalBalance !== undefined ? Number(finalBalance) : netDiff;
+
+  const finalStatusWord =
+    Math.abs(computedFinalBal) < 0.005
+      ? "خالص"
+      : isCreditNatural
+      ? computedFinalBal > 0
+        ? "له"
+        : "عليه"
+      : computedFinalBal > 0
+      ? "عليه"
+      : "له";
+
+  const finalBalIsOwedToParty = finalStatusWord === "له";
+  const finalBalBg =
+    finalStatusWord === "خالص"
+      ? "#F1F5F9"
+      : finalBalIsOwedToParty
+      ? "#D1FAE5"
+      : "#FEE2E2";
+  const finalBalColor =
+    finalStatusWord === "خالص"
+      ? "#334155"
+      : finalBalIsOwedToParty
+      ? "#065F46"
+      : "#991B1B";
+
+  const printDate = new Date().toISOString().slice(0, 10);
+  // 7 wide crisp columns: التاريخ | البيان / العملية | وسيلة السداد | مدين | دائن | الرصيد التراكمي | الحالة
+  const colWidths = [165, 470, 270, 145, 145, 170, 105];
+  const fullHeaders = [
+    headers[0] || "التاريخ",
+    headers[1] || "البيان / العملية",
+    headers[2] || "وسيلة السداد",
+    `${(headers[3] || "مدين").replace(" (ج.م)", "")} (ج.م)`,
+    `${(headers[4] || "دائن").replace(" (ج.م)", "")} (ج.م)`,
+    "الرصيد التراكمي (ج.م)",
+    "الحالة",
+  ];
+
+  const rowsHtml = rows
+    .map((r) => {
+      const isSub = r.rowType === "invoice_item";
+      const opStyle = getStatementOperationRowStyle(r);
+      const fontSize = isSub ? "9.5pt" : r.rowType === "opening" ? "11pt" : "10.5pt";
+      const fontColor = isSub ? "#475569" : "#0F172A";
+      const descWeight = isSub ? "normal" : "bold";
+
+      // Keep full original operation description verbatim (e.g. سند تحصيل من عميل رقم VCH-... - فودافون كاش)
+      const displayDesc = String(r.description || "");
+
+      const nBal = Number(r.balance ?? 0);
+      const statusWord =
+        isSub || r.balance === null || r.balance === undefined
+          ? ""
+          : Math.abs(nBal) < 0.005
+          ? "خالص"
+          : isCreditNatural
+          ? nBal > 0
+            ? "له"
+            : "عليه"
+          : nBal > 0
+          ? "عليه"
+          : "له";
+
+      const balColor =
+        statusWord === "خالص"
+          ? "#334155"
+          : statusWord === "له"
+          ? "#047857"
+          : "#B91C1C";
+
+      const balDisplay =
+        isSub || r.balance === null || r.balance === undefined
+          ? ""
+          : fmtNum(Math.abs(nBal));
+
+      return `<tr style="background:${opStyle.bg};">
+        <td style="border:1px solid #CBD5E1; border-right:${isSub ? "1px solid #CBD5E1" : `4px solid ${opStyle.border}`}; padding:6px 10px; text-align:center; vertical-align:middle; font-size:${fontSize}; color:${fontColor}; white-space:nowrap; mso-number-format:'\@';">${esc(r.date || "")}</td>
+        <td style="border:1px solid #CBD5E1; padding:6px 10px; padding-right:${isSub ? "24px" : "10px"}; text-align:right; vertical-align:middle; font-size:${fontSize}; font-weight:${descWeight}; color:${fontColor}; white-space:normal;">${esc(displayDesc)}</td>
+        <td style="border:1px solid #CBD5E1; padding:6px 10px; text-align:center; vertical-align:middle; font-size:${fontSize}; color:#334155; white-space:normal;">${esc(r.paymentChannel || "")}</td>
+        <td style="border:1px solid #CBD5E1; padding:6px 8px; text-align:center; vertical-align:middle; font-size:${fontSize}; font-weight:bold; color:${Number(r.debit || 0) > 0 ? "#1D4ED8" : "#94A3B8"}; white-space:nowrap; mso-number-format:'#,##0.00';">${isSub ? "" : fmtNum(r.debit)}</td>
+        <td style="border:1px solid #CBD5E1; padding:6px 8px; text-align:center; vertical-align:middle; font-size:${fontSize}; font-weight:bold; color:${Number(r.credit || 0) > 0 ? "#047857" : "#94A3B8"}; white-space:nowrap; mso-number-format:'#,##0.00';">${isSub ? "" : fmtNum(r.credit)}</td>
+        <td style="border:1px solid #CBD5E1; padding:6px 8px; text-align:center; vertical-align:middle; font-size:${fontSize}; font-weight:bold; color:${balColor}; background:${isSub ? opStyle.bg : "#FFFFFF"}; white-space:nowrap; mso-number-format:'#,##0.00';">${balDisplay}</td>
+        <td style="border:1px solid #CBD5E1; padding:6px 6px; text-align:center; vertical-align:middle; font-size:${fontSize}; font-weight:bold; color:${balColor}; background:${isSub ? opStyle.bg : statusWord === "له" ? "#ECFDF5" : statusWord === "عليه" ? "#FEF2F2" : "#F8FAFC"}; white-space:nowrap;">${statusWord}</td>
+      </tr>`;
+    })
+    .join("");
+
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office"
+    xmlns:x="urn:schemas-microsoft-com:office:excel"
+    xmlns="http://www.w3.org/TR/REC-html40">
+  <head>
+    <meta charset="utf-8" />
+    <!--[if gte mso 9]><xml>
+      <x:ExcelWorkbook>
+        <x:ExcelWorksheets>
+          <x:ExcelWorksheet>
+            <x:Name>كشف الحساب</x:Name>
+            <x:WorksheetOptions>
+              <x:DisplayRightToLeft/>
+              <x:Print><x:ValidPrinterInfo/><x:PaperSizeIndex>9</x:PaperSizeIndex><x:Scale>80</x:Scale></x:Print>
+            </x:WorksheetOptions>
+          </x:ExcelWorksheet>
+        </x:ExcelWorksheets>
+      </x:ExcelWorkbook>
+    </xml><![endif]-->
+    <style>
+      body, table, td, th { font-family: Calibri, "Segoe UI", Tahoma, Arial, sans-serif; }
+      table { border-collapse: collapse; direction: rtl; }
+    </style>
+  </head>
+  <body dir="rtl">
+    <table>
+      <colgroup>${colWidths.map((w) => `<col width="${w}" style="width:${w}px;" />`).join("")}</colgroup>
+      <tr style="height:46px; background:${accentColor}; color:#FFFFFF;">
+        <td colspan="7" style="font-size:16pt; font-weight:bold; text-align:center; vertical-align:middle; border:1px solid ${accentColor};">
+          ${esc(FACTORY_INFO.name)} — ${esc(title)}
+        </td>
+      </tr>
+      <tr style="height:30px; background:${accentLight}; color:#1E293B;">
+        <td colspan="5" style="font-size:11.5pt; font-weight:bold; text-align:right; vertical-align:middle; padding:6px 12px; border:1px solid #CBD5E1;">
+          الاسم: ${esc(partyName)} ${partyTypeLabel ? `(${esc(partyTypeLabel)})` : ""}
+        </td>
+        <td colspan="2" style="font-size:10.5pt; font-weight:bold; text-align:center; vertical-align:middle; padding:6px 8px; border:1px solid #CBD5E1; white-space:nowrap;">
+          التاريخ: ${printDate}
+        </td>
+      </tr>
+      <tr style="height:40px;">
+        <td colspan="2" style="background:#EFF6FF; color:#1E3A8A; font-size:11.5pt; font-weight:bold; text-align:center; vertical-align:middle; border:1px solid #93C5FD; padding:6px; white-space:nowrap;">
+          إجمالي المدين: ${fmtNum(totalDebit)}
+        </td>
+        <td colspan="2" style="background:#ECFDF5; color:#065F46; font-size:11.5pt; font-weight:bold; text-align:center; vertical-align:middle; border:1px solid #6EE7B7; padding:6px; white-space:nowrap;">
+          إجمالي الدائن: ${fmtNum(totalCredit)}
+        </td>
+        <td colspan="3" style="background:${finalBalBg}; color:${finalBalColor}; font-size:12pt; font-weight:bold; text-align:center; vertical-align:middle; border:2px solid ${finalBalColor}; padding:6px; white-space:nowrap;">
+          الرصيد الصافي (الفرق): ${fmtNum(Math.abs(computedFinalBal))} — ${finalStatusWord}
+        </td>
+      </tr>
+      <tr style="height:36px; background:#0F172A; color:#FFFFFF;">
+        ${fullHeaders
+          .map(
+            (h, idx) =>
+              `<th width="${colWidths[idx]}" style="width:${colWidths[idx]}px; border:1px solid #0F172A; padding:8px 10px; font-size:11pt; font-weight:bold; text-align:center; vertical-align:middle; color:#FFFFFF; white-space:nowrap;">${esc(h)}</th>`
+          )
+          .join("")}
+      </tr>
+      ${rowsHtml || `<tr style="height:30px;"><td colspan="7" style="border:1px solid #CBD5E1; text-align:center; color:#64748B; font-size:10.5pt;">لا توجد حركات مسجلة</td></tr>`}
+      <tr style="height:38px; background:#E2E8F0; color:#0F172A;">
+        <td colspan="3" style="border:2px solid #475569; padding:8px 12px; font-size:11.5pt; font-weight:bold; text-align:right; vertical-align:middle; white-space:nowrap;">
+          الإجماليات والفرق (باقي الحساب)
+        </td>
+        <td style="border:2px solid #475569; padding:8px; font-size:11pt; font-weight:bold; text-align:center; vertical-align:middle; color:#1D4ED8; white-space:nowrap; mso-number-format:'#,##0.00';">
+          ${fmtNum(totalDebit)}
+        </td>
+        <td style="border:2px solid #475569; padding:8px; font-size:11pt; font-weight:bold; text-align:center; vertical-align:middle; color:#047857; white-space:nowrap; mso-number-format:'#,##0.00';">
+          ${fmtNum(totalCredit)}
+        </td>
+        <td style="border:2px solid #475569; padding:8px; font-size:11.5pt; font-weight:bold; text-align:center; vertical-align:middle; background:${finalBalBg}; color:${finalBalColor}; white-space:nowrap; mso-number-format:'#,##0.00';">
+          ${fmtNum(Math.abs(computedFinalBal))}
+        </td>
+        <td style="border:2px solid #475569; padding:8px; font-size:11.5pt; font-weight:bold; text-align:center; vertical-align:middle; background:${finalBalBg}; color:${finalBalColor}; white-space:nowrap;">
+          ${finalStatusWord}
+        </td>
+      </tr>
+      <tr style="height:24px;"><td colspan="7" style="font-size:9pt; color:#64748B; text-align:center; padding-top:8px;">${esc(FACTORY_INFO.address)} • مبيعات: ${esc(FACTORY_INFO.salesPhone)} • توريد: ${esc(FACTORY_INFO.supplyPhone)}</td></tr>
+    </table>
+  </body>
+  </html>`;
+
+  const blob = new Blob(["\uFEFF" + html], {
+    type: "application/vnd.ms-excel;charset=utf-8;",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", filename.endsWith(".xls") ? filename : `${filename}.xls`);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+};
+
+const normalizeEgyptPhoneForWhatsApp = (rawPhone) => {
+  const digits = String(rawPhone || "").replace(/[^\d]/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("00")) return digits.slice(2);
+  if (digits.startsWith("20") && digits.length >= 11) return digits;
+  if (digits.startsWith("01") && digits.length === 11) return `2${digits}`;
+  if (digits.startsWith("1") && digits.length === 10) return `20${digits}`;
+  return digits;
+};
+
+const sendStatementViaWhatsApp = ({
+  partyName = "",
+  phone = "",
+  partyTypeLabel = "عميل",
+  rows = [],
+  finalBalance = null,
+  onError = null,
+}) => {
+  const waPhone = normalizeEgyptPhoneForWhatsApp(phone);
+  if (!waPhone) {
+    if (typeof onError === "function") {
+      onError("لا يوجد رقم هاتف مسجل لهذا الحساب. يمكنك إضافته من زر (تعديل) أولاً.");
+    }
+    return;
+  }
+
+  const mainRows = rows.filter((r) => r.rowType !== "invoice_item");
+  const totalDebit = mainRows.reduce((s, r) => s + Number(r.debit || 0), 0);
+  const totalCredit = mainRows.reduce((s, r) => s + Number(r.credit || 0), 0);
+  const lastBalRow = [...mainRows]
+    .reverse()
+    .find((r) => r.balance !== null && r.balance !== undefined);
+  const netBal =
+    finalBalance !== null && finalBalance !== undefined
+      ? Number(finalBalance)
+      : lastBalRow
+      ? Number(lastBalRow.balance || 0)
+      : 0;
+
+  const balText = formatNetBalanceLabel(netBal, partyTypeLabel, true);
+  const fmt = (n) => Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const recentRows = mainRows.slice(-10);
+
+  const lines = [
+    `*${FACTORY_INFO.name}*`,
+    `كشف حساب (${partyTypeLabel}): *${partyName}*`,
+    `التاريخ: ${new Date().toISOString().slice(0, 10)}`,
+    `------------------------`,
+    `إجمالي المدين: ${fmt(totalDebit)} ج.م`,
+    `إجمالي الدائن: ${fmt(totalCredit)} ج.م`,
+    `*صافي الرصيد: ${balText}*`,
+  ];
+
+  if (recentRows.length > 0) {
+    lines.push(`------------------------`);
+    lines.push(`*أحدث الحركات:*`);
+    recentRows.forEach((r) => {
+      const amtPart =
+        Number(r.debit || 0) > 0
+          ? `مدين ${fmt(r.debit)}`
+          : Number(r.credit || 0) > 0
+          ? `دائن ${fmt(r.credit)}`
+          : "";
+      lines.push(`• ${r.date || "—"} | ${r.description}${amtPart ? ` (${amtPart})` : ""}`);
+    });
+  }
+
+  lines.push(`------------------------`);
+  lines.push(`مبيعات: ${FACTORY_INFO.salesPhone} | توريد: ${FACTORY_INFO.supplyPhone}`);
+
+  const url = `https://wa.me/${waPhone}?text=${encodeURIComponent(lines.join("\n"))}`;
+  window.open(url, "_blank", "noopener,noreferrer");
 };
 
 class AppErrorBoundary extends React.Component {
@@ -8872,22 +9227,37 @@ const App = () => {
                               <button
                                 type="button"
                                 onClick={() =>
-                                  exportToExcelCSV(
-                                    `joint-statement-${jointStatementData.joint.name}`,
-                                    ["التاريخ", "البيان", "طريقة السداد", "مدين (عليه)", "دائن (له)", "صافي الرصيد"],
-                                    jointStatementData.rows.map((r) => [
-                                      r.date,
-                                      r.description,
-                                      r.paymentChannel || "",
-                                      r.debit || 0,
-                                      r.credit || 0,
-                                      r.balance,
-                                    ])
-                                  )
+                                  exportStatementToStyledExcel({
+                                    filename: `كشف-حساب-مشترك-${jointStatementData.joint.name}-${todayStr()}`,
+                                    title: "كشف حساب مشترك (عميل + مورد)",
+                                    partyName: jointStatementData.joint.name,
+                                    partyTypeLabel: "حساب مشترك (عميل + مورد)",
+                                    accentColor: "#3730A3",
+                                    accentLight: "#EEF2FF",
+                                    headers: ["التاريخ", "البيان (عميل / مورد)", "قناة السداد", "مدين (عليه)", "دائن (له)", "صافي الرصيد"],
+                                    rows: jointStatementData.rows,
+                                    finalBalance: jointStatementData.netBalance,
+                                  })
                                 }
                                 className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
                               >
                                 تصدير Excel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  sendStatementViaWhatsApp({
+                                    partyName: jointStatementData.joint.name,
+                                    phone: jointStatementData.joint.phone || jointStatementData.joint.customerObj?.phone || jointStatementData.joint.supplierObj?.phone || "",
+                                    partyTypeLabel: "حساب مشترك (عميل + مورد)",
+                                    rows: jointStatementData.rows,
+                                    finalBalance: jointStatementData.netBalance,
+                                    onError: (msg) => showToast(msg, "error"),
+                                  })
+                                }
+                                className="px-3 py-1.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-bold"
+                              >
+                                إرسال واتساب
                               </button>
                             </div>
                           )}
@@ -9071,22 +9441,35 @@ const App = () => {
                           <button
                             type="button"
                             onClick={() =>
-                              exportToExcelCSV(
-                                `customer-statement-${customerStatementData.party?.name || "customer"}`,
-                                ["التاريخ", "البيان / تفاصيل الصنف", "وسيلة السداد", "مدين", "دائن", "الرصيد التراكمي"],
-                                customerStatementData.rows.map((r) => [
-                                  r.date,
-                                  r.description,
-                                  r.paymentChannel || "",
-                                  r.debit ?? "",
-                                  r.credit ?? "",
-                                  r.balance ?? "",
-                                ])
-                              )
+                              exportStatementToStyledExcel({
+                                filename: `كشف-حساب-عميل-${customerStatementData.party?.name || "customer"}-${todayStr()}`,
+                                title: "كشف حساب عميل",
+                                partyName: customerStatementData.party?.name || "",
+                                partyTypeLabel: "عميل",
+                                accentColor: "#065F46",
+                                accentLight: "#ECFDF5",
+                                headers: ["التاريخ", "البيان / تفاصيل الصنف", "وسيلة السداد", "مدين", "دائن", "الرصيد التراكمي"],
+                                rows: customerStatementData.rows,
+                              })
                             }
                             className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
                           >
                             تصدير Excel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              sendStatementViaWhatsApp({
+                                partyName: customerStatementData.party?.name || "",
+                                phone: customerStatementData.party?.phone || "",
+                                partyTypeLabel: "عميل",
+                                rows: customerStatementData.rows,
+                                onError: (msg) => showToast(msg, "error"),
+                              })
+                            }
+                            className="px-4 py-2 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-bold"
+                          >
+                            إرسال واتساب
                           </button>
                         </div>
                       </div>
@@ -9116,7 +9499,8 @@ const App = () => {
                                 return (
                                   <tr
                                     key={`${r.id}-${i}`}
-                                    className={isSubItem ? "bg-slate-50/90 text-slate-600 text-[11px]" : ""}
+                                    style={{ backgroundColor: getStatementOperationRowStyle(r).bg }}
+                                    className={isSubItem ? "text-slate-600 text-[11px]" : ""}
                                   >
                                     <td className="p-2 whitespace-nowrap">{r.date}</td>
                                     <td
@@ -9137,9 +9521,17 @@ const App = () => {
                                         ? Number(r.credit).toLocaleString()
                                         : ""}
                                     </td>
-                                    <td className="p-2 font-extrabold text-slate-900">
+                                    <td
+                                      className={`p-2 font-extrabold ${
+                                        Number(r.balance || 0) > 0
+                                          ? "text-red-700"
+                                          : Number(r.balance || 0) < 0
+                                          ? "text-emerald-700"
+                                          : "text-slate-700"
+                                      }`}
+                                    >
                                       {r.balance !== null && r.balance !== undefined
-                                        ? `${Number(r.balance).toLocaleString()} ج.م`
+                                        ? formatNetBalanceLabel(r.balance, "عميل", true)
                                         : ""}
                                     </td>
                                   </tr>
@@ -9224,22 +9616,35 @@ const App = () => {
                           <button
                             type="button"
                             onClick={() =>
-                              exportToExcelCSV(
-                                `supplier-statement-${supplierStatementData.party?.name || "supplier"}`,
-                                ["التاريخ", "البيان / تفاصيل الصنف", "وسيلة السداد", "مدين", "دائن", "الرصيد التراكمي"],
-                                supplierStatementData.rows.map((r) => [
-                                  r.date,
-                                  r.description,
-                                  r.paymentChannel || "",
-                                  r.debit ?? "",
-                                  r.credit ?? "",
-                                  r.balance ?? "",
-                                ])
-                              )
+                              exportStatementToStyledExcel({
+                                filename: `كشف-حساب-مورد-${supplierStatementData.party?.name || "supplier"}-${todayStr()}`,
+                                title: "كشف حساب مورد",
+                                partyName: supplierStatementData.party?.name || "",
+                                partyTypeLabel: "مورد",
+                                accentColor: "#1E40AF",
+                                accentLight: "#EFF6FF",
+                                headers: ["التاريخ", "البيان / تفاصيل الصنف", "وسيلة السداد", "مدين", "دائن", "الرصيد التراكمي"],
+                                rows: supplierStatementData.rows,
+                              })
                             }
                             className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
                           >
                             تصدير Excel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              sendStatementViaWhatsApp({
+                                partyName: supplierStatementData.party?.name || "",
+                                phone: supplierStatementData.party?.phone || "",
+                                partyTypeLabel: "مورد",
+                                rows: supplierStatementData.rows,
+                                onError: (msg) => showToast(msg, "error"),
+                              })
+                            }
+                            className="px-4 py-2 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-bold"
+                          >
+                            إرسال واتساب
                           </button>
                         </div>
                       </div>
@@ -9269,7 +9674,8 @@ const App = () => {
                                 return (
                                   <tr
                                     key={`${r.id}-${i}`}
-                                    className={isSubItem ? "bg-slate-50/90 text-slate-600 text-[11px]" : ""}
+                                    style={{ backgroundColor: getStatementOperationRowStyle(r).bg }}
+                                    className={isSubItem ? "text-slate-600 text-[11px]" : ""}
                                   >
                                     <td className="p-2 whitespace-nowrap">{r.date}</td>
                                     <td
@@ -9290,9 +9696,17 @@ const App = () => {
                                         ? Number(r.credit).toLocaleString()
                                         : ""}
                                     </td>
-                                    <td className="p-2 font-extrabold text-slate-900">
+                                    <td
+                                      className={`p-2 font-extrabold ${
+                                        Number(r.balance || 0) > 0
+                                          ? "text-emerald-700"
+                                          : Number(r.balance || 0) < 0
+                                          ? "text-red-700"
+                                          : "text-slate-700"
+                                      }`}
+                                    >
                                       {r.balance !== null && r.balance !== undefined
-                                        ? `${Number(r.balance).toLocaleString()} ج.م`
+                                        ? formatNetBalanceLabel(r.balance, "مورد", true)
                                         : ""}
                                     </td>
                                   </tr>
@@ -9372,18 +9786,19 @@ const App = () => {
                             <button
                               type="button"
                               onClick={() =>
-                                exportToExcelCSV(
-                                  `partner-statement-${partnerStatementData.partner?.name || "partner"}`,
-                                  ["التاريخ", "البيان", "الخزينة / الوسيلة", "مدين (مسحوبات)", "دائن (إيداع/أرباح)", "الرصيد"],
-                                  partnerStatementData.rows.map((r) => [
-                                    r.date,
-                                    r.description,
-                                    r.channel,
-                                    r.debit,
-                                    r.credit,
-                                    r.balance,
-                                  ])
-                                )
+                                exportStatementToStyledExcel({
+                                  filename: `كشف-حساب-شريك-${partnerStatementData.partner?.name || "partner"}-${todayStr()}`,
+                                  title: "كشف حساب شريك",
+                                  partyName: partnerStatementData.partner?.name || "",
+                                  partyTypeLabel: "شريك",
+                                  accentColor: "#92400E",
+                                  accentLight: "#FFFBEB",
+                                  headers: ["التاريخ", "البيان", "الخزينة / الوسيلة", "مدين (مسحوبات)", "دائن (إيداع/أرباح)", "الرصيد"],
+                                  rows: partnerStatementData.rows.map((r) => ({
+                                    ...r,
+                                    paymentChannel: r.channel || "",
+                                  })),
+                                })
                               }
                               className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
                             >
@@ -11147,11 +11562,7 @@ const App = () => {
                   </div>
                 )}
 
-                {printModal.type !== "invoice" && (
-                  <div className="mt-4 pt-2 border-t border-black text-center text-[10px]">
-                    {FACTORY_INFO.copyright}
-                  </div>
-                )}
+                {null}
               </div>
             </div>
           </div>
