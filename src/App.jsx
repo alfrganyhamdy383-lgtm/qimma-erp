@@ -818,6 +818,24 @@ const App = () => {
   const [partnerTransactions, setPartnerTransactions] = useState([]);
   const [cheques, setCheques] = useState([]);
   const [chequeFilterStatus, setChequeFilterStatus] = useState("ALL");
+  const [endorseModal, setEndorseModal] = useState({
+    open: false,
+    cheque: null,
+    supplierId: "",
+    supplierSearch: "",
+    date: todayStr(),
+    notes: "",
+  });
+  const [assetSales, setAssetSales] = useState([]);
+  const [assetSaleForm, setAssetSaleForm] = useState({
+    assetName: "",
+    bookValue: "",
+    salePrice: "",
+    treasuryId: "bank",
+    buyerName: "",
+    date: todayStr(),
+    notes: "",
+  });
 
   const latestStateRef = useRef({});
   latestStateRef.current = {
@@ -843,6 +861,7 @@ const App = () => {
     partners,
     partnerTransactions,
     cheques,
+    assetSales,
   };
 
   const [printModal, setPrintModal] = useState({
@@ -1071,6 +1090,7 @@ const App = () => {
         if (Array.isArray(data.partners)) setPartners(data.partners);
         if (Array.isArray(data.partnerTransactions)) setPartnerTransactions(data.partnerTransactions);
         if (Array.isArray(data.cheques)) setCheques(data.cheques);
+        if (Array.isArray(data.assetSales)) setAssetSales(data.assetSales);
       },
       (error) => {
         console.error("خطأ في الاستماع للتحديثات السحابية:", error);
@@ -1261,6 +1281,7 @@ const App = () => {
 
   const formatTreasuryLabel = (trId) => {
     if (trId === "credit") return "آجل (على الحساب)";
+    if (trId === "cheque_endorsement") return "تظهير شيك عميل لمورد";
     const tr = treasuryMap[trId];
     if (!tr) return trId;
     const kindLabel = TREASURY_KIND_LABELS[tr.kind] || "خزينة";
@@ -1504,11 +1525,24 @@ const App = () => {
     });
   };
 
-  const getSuggestedPrice = (partyId, productId, fallbackPrice = 0) => {
-    if (!partyId || !productId) return Number(fallbackPrice || 0);
-    const key = `${partyId}__${productId}`;
-    if (partyProductPrices[key] !== undefined && partyProductPrices[key] !== null) {
-      return Number(partyProductPrices[key]);
+  const getSuggestedPrice = (partyId, productId, fallbackPrice = 0, isSale = true) => {
+    if (partyId && productId) {
+      const key = `${partyId}__${productId}`;
+      if (partyProductPrices[key] !== undefined && partyProductPrices[key] !== null && Number(partyProductPrices[key]) > 0) {
+        return Number(partyProductPrices[key]);
+      }
+      // Search past invoices for the most recent price used for this party & product
+      const matchedInv = invoices.find((inv) => {
+        if (!inv || inv.status === "deleted") return false;
+        if (inv.partyId !== partyId) return false;
+        const invIsSale = inv.kind === "sale" || inv.kind === "sale_return";
+        if (invIsSale !== isSale) return false;
+        return Array.isArray(inv.items) && inv.items.some((it) => it.productId === productId && Number(it.price || 0) > 0);
+      });
+      if (matchedInv) {
+        const matchedItem = matchedInv.items.find((it) => it.productId === productId && Number(it.price || 0) > 0);
+        if (matchedItem) return Number(matchedItem.price);
+      }
     }
     return Number(fallbackPrice || 0);
   };
@@ -1534,7 +1568,8 @@ const App = () => {
 
     const partyList = getPartyListForKind(invoiceForm.kind);
     const activePartyId = invoiceForm.partyId || partyList[0]?.id || "";
-    const suggested = getSuggestedPrice(activePartyId, prod.id, prod.price);
+    const isSaleKind = invoiceForm.kind === "sale" || invoiceForm.kind === "sale_return";
+    const suggested = getSuggestedPrice(activePartyId, prod.id, isSaleKind ? Number(prod.price || 0) : Number(prod.unitCost ?? prod.price ?? 0), isSaleKind);
     const qty = Math.max(0.01, Number(invoiceForm.qty || 1));
     const price =
       invoiceForm.customPrice !== "" && !Number.isNaN(Number(invoiceForm.customPrice))
@@ -2174,6 +2209,210 @@ const App = () => {
     setCheques(nextCheques);
     await persistCloudState({ cheques: nextCheques });
     showToast(`تم حذف سجل الشيك رقم ${ch.chequeNumber}.`);
+  };
+
+  const handleOpenEndorseModal = (ch) => {
+    if (!ch || ch.status !== "pending") return;
+    setEndorseModal({
+      open: true,
+      cheque: ch,
+      supplierId: activeSuppliers[0]?.id || "",
+      supplierSearch: "",
+      date: todayStr(),
+      notes: "",
+    });
+  };
+
+  const handleConfirmEndorseCheque = async (e) => {
+    e.preventDefault();
+    const ch = endorseModal.cheque;
+    if (!ch || ch.status !== "pending") return;
+    const supp = suppliers.find((s) => s.id === endorseModal.supplierId);
+    if (!supp) {
+      showToast("يرجى اختيار مورد صالح لتظهير الشيك له.", "error");
+      return;
+    }
+    const amt = Number(ch.amount || 0);
+    const endorseDate = endorseModal.date || todayStr();
+    const cust = customers.find((c) => c.id === ch.customerId);
+    const extraNote = endorseModal.notes.trim() ? ` (${endorseModal.notes.trim()})` : "";
+
+    const nextCustomers = customers.map((c) =>
+      c.id === ch.customerId
+        ? { ...c, balance: Number((Number(c.balance || 0) - amt).toFixed(2)) }
+        : c
+    );
+    const nextSuppliers = suppliers.map((s) =>
+      s.id === supp.id
+        ? { ...s, balance: Number((Number(s.balance || 0) - amt).toFixed(2)) }
+        : s
+    );
+
+    const ts = Date.now().toString().slice(-6);
+    const custVoucher = {
+      id: `VCH-EC${ts}`,
+      type: "receipt",
+      partyType: "customer",
+      partyId: ch.customerId,
+      partyName: cust?.name || ch.customerName || "",
+      expenseCategory: "",
+      expenseType: "",
+      treasury: "cheque_endorsement",
+      amount: amt,
+      date: endorseDate,
+      time: nowTimeStr(),
+      notes: `تظهير شيك رقم ${ch.chequeNumber} (بنك ${ch.bankName}) لسداد المورد: ${supp.name}${extraNote}`,
+      createdBy: currentUser?.name || "مستخدم",
+      status: "active",
+      isEndorsement: true,
+    };
+    const suppVoucher = {
+      id: `VCH-ES${ts}`,
+      type: "payment",
+      partyType: "supplier",
+      partyId: supp.id,
+      partyName: supp.name,
+      expenseCategory: "",
+      expenseType: "",
+      treasury: "cheque_endorsement",
+      amount: amt,
+      date: endorseDate,
+      time: nowTimeStr(),
+      notes: `استلام شيك مظهّر رقم ${ch.chequeNumber} (بنك ${ch.bankName}) من العميل: ${ch.customerName}${extraNote}`,
+      createdBy: currentUser?.name || "مستخدم",
+      status: "active",
+      isEndorsement: true,
+    };
+
+    const nextVouchers = [suppVoucher, custVoucher, ...vouchers];
+    const nextCheques = cheques.map((item) =>
+      item.id === ch.id
+        ? {
+            ...item,
+            status: "endorsed",
+            endorsedDate: endorseDate,
+            endorsedToSupplierId: supp.id,
+            endorsedToSupplierName: supp.name,
+            endorseNotes: endorseModal.notes.trim(),
+          }
+        : item
+    );
+    const nextAudit = appendAuditLog(
+      "تظهير شيك لمورد",
+      `تم تظهير شيك رقم ${ch.chequeNumber} من العميل (${ch.customerName}) إلى المورد (${supp.name}) بمبلغ ${amt.toLocaleString()} ج.م بدون المساس بالنقدية`,
+      amt,
+      false
+    );
+
+    setCustomers(nextCustomers);
+    setSuppliers(nextSuppliers);
+    setVouchers(nextVouchers);
+    setCheques(nextCheques);
+    setAuditLogs(nextAudit);
+    setEndorseModal({ open: false, cheque: null, supplierId: "", supplierSearch: "", date: todayStr(), notes: "" });
+
+    await persistCloudState({
+      customers: nextCustomers,
+      suppliers: nextSuppliers,
+      vouchers: nextVouchers,
+      cheques: nextCheques,
+      auditLogs: nextAudit,
+    });
+    showToast(`تم تظهير الشيك رقم ${ch.chequeNumber} للمورد (${supp.name}) وتحديث حسابي العميل والمورد.`);
+  };
+
+  const handleSaveAssetSale = async (e) => {
+    e.preventDefault();
+    const assetName = (assetSaleForm.assetName || "").trim();
+    const bookValue = Math.max(0, Number(assetSaleForm.bookValue || 0));
+    const salePrice = Number(assetSaleForm.salePrice || 0);
+    if (!assetName || salePrice <= 0) {
+      showToast("يرجى إدخال اسم الآلة / الأصل وسعر بيع أكبر من صفر.", "error");
+      return;
+    }
+    const gainOrLoss = Number((salePrice - bookValue).toFixed(2));
+    const saleRecord = {
+      id: `AST-${Date.now().toString().slice(-6)}`,
+      assetName,
+      bookValue,
+      salePrice,
+      gainOrLoss,
+      treasuryId: assetSaleForm.treasuryId || "bank",
+      buyerName: (assetSaleForm.buyerName || "").trim(),
+      date: assetSaleForm.date || todayStr(),
+      notes: (assetSaleForm.notes || "").trim(),
+      createdBy: currentUser?.name || "مستخدم",
+    };
+
+    const nextTreasuries = treasuriesList.map((tr) =>
+      tr.id === saleRecord.treasuryId
+        ? { ...tr, balance: Number((Number(tr.balance || 0) + salePrice).toFixed(2)) }
+        : tr
+    );
+    const nextCfg = {
+      ...balanceSheetConfig,
+      fixedAssetsCost: Math.max(0, Number((Number(balanceSheetConfig.fixedAssetsCost || 0) - bookValue).toFixed(2))),
+    };
+    const nextAssetSales = [saleRecord, ...assetSales];
+    const nextAudit = appendAuditLog(
+      "بيع أصل / آلة تصنيع",
+      `بيع (${assetName}) بمبلغ ${salePrice.toLocaleString()} ج.م (القيمة الدفترية: ${bookValue.toLocaleString()} — ${gainOrLoss >= 0 ? `ربح رأسمالي: ${gainOrLoss.toLocaleString()}` : `خسارة رأسمالية: ${Math.abs(gainOrLoss).toLocaleString()}`})`,
+      salePrice,
+      true
+    );
+
+    setTreasuriesList(nextTreasuries);
+    setBalanceSheetConfig(nextCfg);
+    setAssetSales(nextAssetSales);
+    setAuditLogs(nextAudit);
+    setAssetSaleForm({
+      assetName: "",
+      bookValue: "",
+      salePrice: "",
+      treasuryId: "bank",
+      buyerName: "",
+      date: todayStr(),
+      notes: "",
+    });
+
+    await persistCloudState({
+      treasuriesList: nextTreasuries,
+      balanceSheetConfig: nextCfg,
+      assetSales: nextAssetSales,
+      auditLogs: nextAudit,
+    });
+    showToast(`تم إثبات بيع (${assetName}) وإضافة ${salePrice.toLocaleString()} ج.م للخزينة وتحديث الأصول الثابتة.`);
+  };
+
+  const handleDeleteAssetSale = async (rec) => {
+    if (!rec) return;
+    const nextTreasuries = treasuriesList.map((tr) =>
+      tr.id === rec.treasuryId
+        ? { ...tr, balance: Number((Number(tr.balance || 0) - Number(rec.salePrice || 0)).toFixed(2)) }
+        : tr
+    );
+    const nextCfg = {
+      ...balanceSheetConfig,
+      fixedAssetsCost: Number((Number(balanceSheetConfig.fixedAssetsCost || 0) + Number(rec.bookValue || 0)).toFixed(2)),
+    };
+    const nextAssetSales = assetSales.filter((a) => a.id !== rec.id);
+    const nextAudit = appendAuditLog(
+      "حذف بيع أصل",
+      `إلغاء إثبات بيع (${rec.assetName}) وعكس أثره على الخزينة والأصول الثابتة`,
+      Number(rec.salePrice || 0),
+      true
+    );
+    setTreasuriesList(nextTreasuries);
+    setBalanceSheetConfig(nextCfg);
+    setAssetSales(nextAssetSales);
+    setAuditLogs(nextAudit);
+    await persistCloudState({
+      treasuriesList: nextTreasuries,
+      balanceSheetConfig: nextCfg,
+      assetSales: nextAssetSales,
+      auditLogs: nextAudit,
+    });
+    showToast(`تم إلغاء عملية بيع (${rec.assetName}) وعكس أثرها.`);
   };
 
   const handleSaveVoucher = async (e) => {
@@ -4971,8 +5210,14 @@ const App = () => {
     currentInvoiceCatalog.find((p) => p.id === invoiceForm.selectedProductId) ||
     filteredInvoiceCatalog[0] ||
     currentInvoiceCatalog[0];
+  const currentIsSaleKind = invoiceForm.kind === "sale" || invoiceForm.kind === "sale_return";
   const currentSuggestedPrice = activeCatalogProduct
-    ? getSuggestedPrice(selectedPartyObj?.id, activeCatalogProduct.id, activeCatalogProduct.price)
+    ? getSuggestedPrice(
+        selectedPartyObj?.id,
+        activeCatalogProduct.id,
+        currentIsSaleKind ? Number(activeCatalogProduct.price || 0) : Number(activeCatalogProduct.unitCost ?? activeCatalogProduct.price ?? 0),
+        currentIsSaleKind
+      )
     : 0;
 
   const invoiceSubtotal = Number(
@@ -5955,7 +6200,26 @@ const App = () => {
                                   : "مخزن التام"}
                               </td>
                               <td className="p-2.5">{it.qty}</td>
-                              <td className="p-2.5">{Number(it.price).toLocaleString()} ج.م</td>
+                              <td className="p-2.5">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  value={it.price}
+                                  onChange={(e) => {
+                                    const nextP = Math.max(0, Number(e.target.value || 0));
+                                    setInvoiceForm((prev) => ({
+                                      ...prev,
+                                      items: prev.items.map((row, idx) =>
+                                        idx === i
+                                          ? { ...row, price: nextP, total: Number((Number(row.qty || 0) * nextP).toFixed(2)) }
+                                          : row
+                                      ),
+                                    }));
+                                  }}
+                                  className="w-24 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-center"
+                                />
+                              </td>
                               <td className="p-2.5 font-bold text-emerald-700">
                                 {Number(it.total).toLocaleString()} ج.م
                               </td>
@@ -7873,6 +8137,7 @@ const App = () => {
                         { id: "ALL", label: "الكل" },
                         { id: "pending", label: "تحت التحصيل" },
                         { id: "collected", label: "تم التحصيل" },
+                        { id: "endorsed", label: "مظهّر لمورد" },
                         { id: "bounced", label: "مرتجع" },
                       ].map((tab) => (
                         <button
@@ -7965,6 +8230,8 @@ const App = () => {
                                       className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                         ch.status === "collected"
                                           ? "bg-emerald-100 text-emerald-800"
+                                          : ch.status === "endorsed"
+                                          ? "bg-indigo-100 text-indigo-800"
                                           : ch.status === "bounced"
                                           ? "bg-red-100 text-red-700"
                                           : "bg-amber-100 text-amber-800"
@@ -7972,6 +8239,8 @@ const App = () => {
                                     >
                                       {ch.status === "collected"
                                         ? "تم التحصيل"
+                                        : ch.status === "endorsed"
+                                        ? `مظهّر إلى: ${ch.endorsedToSupplierName || "مورد"}`
                                         : ch.status === "bounced"
                                         ? "مرتجع"
                                         : "تحت التحصيل"}
@@ -7989,6 +8258,13 @@ const App = () => {
                                         </button>
                                         <button
                                           type="button"
+                                          onClick={() => handleOpenEndorseModal(ch)}
+                                          className="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
+                                        >
+                                          تظهير لمورد
+                                        </button>
+                                        <button
+                                          type="button"
                                           onClick={() => handleBounceCheque(ch)}
                                           className="px-2 py-1 rounded-lg bg-amber-100 text-amber-800 font-bold"
                                         >
@@ -7996,7 +8272,7 @@ const App = () => {
                                         </button>
                                       </>
                                     )}
-                                    {ch.status !== "collected" && (
+                                    {ch.status !== "collected" && ch.status !== "endorsed" && (
                                       <button
                                         type="button"
                                         onClick={() => handleDeleteCheque(ch)}
@@ -10497,6 +10773,159 @@ const App = () => {
                       </table>
                     </div>
                   </div>
+
+                  {/* قسم إثبات بيع آلات ومعدات التصنيع (الأصول الثابتة) */}
+                  <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4 mt-6">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-slate-900">
+                        بيع آلات ومعدات التصنيع (الأصول الثابتة)
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        يضيف سعر البيع للخزينة المختارة ويخصم القيمة الدفترية من الأصول الثابتة ويحسب الربح أو الخسارة الرأسمالية تلقائياً
+                      </p>
+                    </div>
+
+                    <form onSubmit={handleSaveAssetSale} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">اسم الآلة / الأصل</label>
+                        <input
+                          type="text"
+                          required
+                          value={assetSaleForm.assetName}
+                          onChange={(e) => setAssetSaleForm({ ...assetSaleForm, assetName: e.target.value })}
+                          placeholder="مثال: ماكينة تعبئة / خلاط لبن"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">القيمة الدفترية / التكلفة (ج.م)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={assetSaleForm.bookValue}
+                          onChange={(e) => setAssetSaleForm({ ...assetSaleForm, bookValue: e.target.value })}
+                          placeholder="0"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-emerald-800 mb-1">سعر البيع الفعلي (ج.م)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          required
+                          value={assetSaleForm.salePrice}
+                          onChange={(e) => setAssetSaleForm({ ...assetSaleForm, salePrice: e.target.value })}
+                          placeholder="0"
+                          className="w-full px-3 py-2 rounded-xl border border-emerald-400 bg-white font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">الخزينة / البنك المستلم</label>
+                        <select
+                          value={assetSaleForm.treasuryId}
+                          onChange={(e) => setAssetSaleForm({ ...assetSaleForm, treasuryId: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                        >
+                          {treasuriesList.map((tr) => (
+                            <option key={tr.id} value={tr.id}>
+                              {TREASURY_KIND_LABELS[tr.kind]} — {tr.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">اسم المشتري</label>
+                        <input
+                          type="text"
+                          value={assetSaleForm.buyerName}
+                          onChange={(e) => setAssetSaleForm({ ...assetSaleForm, buyerName: e.target.value })}
+                          placeholder="اختياري"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">تاريخ البيع</label>
+                        <input
+                          type="date"
+                          value={assetSaleForm.date}
+                          onChange={(e) => setAssetSaleForm({ ...assetSaleForm, date: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">ملاحظات</label>
+                        <input
+                          type="text"
+                          value={assetSaleForm.notes}
+                          onChange={(e) => setAssetSaleForm({ ...assetSaleForm, notes: e.target.value })}
+                          placeholder="حالة الآلة / سبب البيع"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                        />
+                      </div>
+                      <div className="flex items-end">
+                        <button
+                          type="submit"
+                          className="w-full py-2 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold"
+                        >
+                          + إثبات بيع الآلة
+                        </button>
+                      </div>
+                    </form>
+
+                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                      <table className="w-full text-xs text-right">
+                        <thead className="bg-slate-100 text-slate-700 font-bold">
+                          <tr>
+                            <th className="p-2.5">التاريخ</th>
+                            <th className="p-2.5">الآلة / الأصل</th>
+                            <th className="p-2.5">المشتري</th>
+                            <th className="p-2.5">القيمة الدفترية</th>
+                            <th className="p-2.5">سعر البيع</th>
+                            <th className="p-2.5">الربح / الخسارة الرأسمالية</th>
+                            <th className="p-2.5">الخزينة المستلمة</th>
+                            <th className="p-2.5">إجراء</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {assetSales.length === 0 ? (
+                            <tr>
+                              <td colSpan={8} className="p-4 text-center text-slate-400">
+                                لا توجد عمليات بيع آلات أو أصول ثابتة مسجلة بعد
+                              </td>
+                            </tr>
+                          ) : (
+                            assetSales.map((rec) => (
+                              <tr key={rec.id}>
+                                <td className="p-2.5 whitespace-nowrap">{rec.date}</td>
+                                <td className="p-2.5 font-bold">{rec.assetName}</td>
+                                <td className="p-2.5">{rec.buyerName || "—"}</td>
+                                <td className="p-2.5">{Number(rec.bookValue || 0).toLocaleString()} ج.م</td>
+                                <td className="p-2.5 font-extrabold text-emerald-700">{Number(rec.salePrice || 0).toLocaleString()} ج.م</td>
+                                <td className={`p-2.5 font-extrabold ${Number(rec.gainOrLoss || 0) >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                                  {Number(rec.gainOrLoss || 0) >= 0
+                                    ? `ربح: ${Number(rec.gainOrLoss || 0).toLocaleString()} ج.م`
+                                    : `خسارة: ${Math.abs(Number(rec.gainOrLoss || 0)).toLocaleString()} ج.م`}
+                                </td>
+                                <td className="p-2.5">{formatTreasuryLabel(rec.treasuryId)}</td>
+                                <td className="p-2.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteAssetSale(rec)}
+                                    className="px-2 py-1 rounded-lg bg-red-50 text-red-700 font-bold"
+                                  >
+                                    حذف
+                                  </button>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
@@ -11565,6 +11994,114 @@ const App = () => {
                 {null}
               </div>
             </div>
+          </div>
+        )}
+
+        {endorseModal.open && endorseModal.cheque && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 no-print">
+            <form
+              onSubmit={handleConfirmEndorseCheque}
+              className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                <h3 className="text-sm font-extrabold text-indigo-900">
+                  تظهير شيك رقم {endorseModal.cheque.chequeNumber} لمورد
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEndorseModal((prev) => ({ ...prev, open: false, cheque: null }))}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-800"
+                >
+                  إغلاق
+                </button>
+              </div>
+              <div className="rounded-xl bg-indigo-50 border border-indigo-200 p-3 text-xs space-y-1">
+                <div><strong>العميل:</strong> {endorseModal.cheque.customerName}</div>
+                <div><strong>البنك:</strong> {endorseModal.cheque.bankName}</div>
+                <div><strong>المبلغ:</strong> {Number(endorseModal.cheque.amount || 0).toLocaleString()} ج.م</div>
+                <div><strong>تاريخ الاستحقاق:</strong> {endorseModal.cheque.dueDate}</div>
+              </div>
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">بحث عن المورد</label>
+                  <input
+                    type="text"
+                    value={endorseModal.supplierSearch}
+                    onChange={(e) => {
+                      const q = e.target.value;
+                      const ql = q.trim().toLowerCase();
+                      const found = activeSuppliers.filter(
+                        (s) =>
+                          (s.name || "").toLowerCase().includes(ql) ||
+                          (s.phone || "").toLowerCase().includes(ql)
+                      );
+                      setEndorseModal((prev) => ({
+                        ...prev,
+                        supplierSearch: q,
+                        supplierId: found[0]?.id || prev.supplierId,
+                      }));
+                    }}
+                    placeholder="اكتب اسم المورد أو الهاتف..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">اختر المورد المستلم للشيك</label>
+                  <select
+                    required
+                    value={endorseModal.supplierId}
+                    onChange={(e) => setEndorseModal((prev) => ({ ...prev, supplierId: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-indigo-400 bg-white font-bold"
+                  >
+                    {activeSuppliers
+                      .filter((s) => {
+                        const ql = (endorseModal.supplierSearch || "").trim().toLowerCase();
+                        return !ql || (s.name || "").toLowerCase().includes(ql) || (s.phone || "").toLowerCase().includes(ql);
+                      })
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} (رصيد: {Number(s.balance || 0).toLocaleString()} ج.م)
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">تاريخ التظهير</label>
+                  <input
+                    type="date"
+                    required
+                    value={endorseModal.date}
+                    onChange={(e) => setEndorseModal((prev) => ({ ...prev, date: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">ملاحظات (اختياري)</label>
+                  <input
+                    type="text"
+                    value={endorseModal.notes}
+                    onChange={(e) => setEndorseModal((prev) => ({ ...prev, notes: e.target.value }))}
+                    placeholder="تفاصيل التسليم أو الملاحظات..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEndorseModal((prev) => ({ ...prev, open: false, cheque: null }))}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold"
+                >
+                  تأكيد التظهير للمورد
+                </button>
+              </div>
+            </form>
           </div>
         )}
 
